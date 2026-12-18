@@ -1,0 +1,60 @@
+# CyberHomeGuard: basic settings. Mode, rules and devices are set in the web interface.
+# After changes: systemctl restart cyberhomeguard   (or simply: cyberhomeguard config)
+
+[general]
+language = "en"            # en, de or pl: language of mails and reports (the web interface has its own choice)
+learn_days = 14            # for this long every target of a new device counts as normal
+target_days = 90           # retention: which device talked to where
+history_days = 365         # retention: volumes per hour, alerts, log
+report = "weekly"          # off, daily, weekly (by mail, from 7 am)
+
+[web]
+port = 8090
+address = ""               # e.g. "http://192.168.178.50:8090", for the link to the incident in mails
+
+[module.fritzbox]
+enabled = true
+host = "192.168.178.1"
+user = "cyberhomeguard"    # own FRITZ!Box user with the permission "FRITZ!Box Settings"
+password = ""
+snaplen = 1600             # smaller (e.g. 512) relieves the box, but costs some target names
+interface = "1-lan"        # what fits your box: cyberhomeguard test-fritzbox
+
+[module.mail]
+enabled = false
+server = "mail.example.org"
+port = 587
+encryption = "starttls"    # starttls, ssl, none
+user = ""
+password = ""
+from = "cyberhomeguard@example.org"
+to = "you@example.org"
+batch_s = 120              # collect alerts for this long and send them together
+max_per_hour = 10
+
+# ---- Optional ----
+
+[module.threats]           # threat lists, active even without this section
+enabled = true
+threatfox_key = ""         # free at auth.abuse.ch, adds C2 servers
+asn = true                 # network operator and country for IPs (iptoasn.com, about 7 MB a day)
+
+[module.adguard]           # reads the query log, can block domains per device
+enabled = false
+url = "http://192.168.178.53"
+user = ""
+password = ""
+
+[module.dns]               # own DNS server if you do not use AdGuard; can block domains per device
+enabled = false
+listen = ["0.0.0.0"]
+upstream = ["192.168.178.1"]
+list_urls = []             # block lists, only effective in action mode
+
+[module.webhook]           # alerts as JSON, e.g. for Home Assistant
+enabled = false
+url = "http://homeassistant.local:8123/api/webhook/YOUR-ID"
+
+[module.interface]         # instead of the FRITZ!Box capture: network card on the mirror port of a switch
+enabled = false
+device = "eth1"

@@ -1,0 +1,20 @@
+[Unit]
+Description=CyberHomeGuard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=cyberhomeguard
+Environment=PYTHONPATH=/opt/cyberhomeguard PYTHONUNBUFFERED=1
+WorkingDirectory=/
+ExecStart=/usr/bin/python3 -m cyberhomeguard start
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+# Only needed for the DNS module (port 53) and for capturing on a network card
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

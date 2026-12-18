@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.tar.gz
+/build/
+/dist/
+.venv/
+config.toml
+*.db
+*.db-wal
+*.db-shm
+*.pcap

@@ -1,0 +1,433 @@
+"""FRITZ!Box: live capture, device list and internet block per device. Only built-in means, no modification."""
+import hashlib
+import json
+import re
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+from ..packets import PcapError, PcapReader
+from ..i18n import ref
+from . import Module, secret
+
+HOSTS = "urn:dslforum-org:service:Hosts:1"
+FILTER = "urn:dslforum-org:service:X_AVM-DE_HostFilter:1"
+WAN = "urn:dslforum-org:service:WANCommonInterfaceConfig:1"
+INFO = "urn:dslforum-org:service:DeviceInfo:1"
+
+
+FALLBACK = "3-0"  # shows smaller volumes in tests, but the same devices and targets
+STALL = 45  # this long the capture may be silent before reconnecting
+
+
+def _text(why):
+    """English text of a reason, for the log."""
+    from ..i18n import t
+    return t("en", why["k"], **why.get("p", {}))
+
+
+class FritzError(Exception):
+    pass
+
+
+class Busy(FritzError):
+    pass
+
+
+def login_response(challenge, password):
+    """Answer to the login challenge: PBKDF2 from FRITZ!OS 7.24, MD5 before."""
+    if challenge.startswith("2$"):
+        _, it1, salt1, it2, salt2 = challenge.split("$")
+        h1 = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt1), int(it1))
+        h2 = hashlib.pbkdf2_hmac("sha256", h1, bytes.fromhex(salt2), int(it2))
+        return f"{salt2}${h2.hex()}"
+    pw = "".join(c if ord(c) < 256 else "." for c in password)
+    return challenge + "-" + hashlib.md5(f"{challenge}-{pw}".encode("utf-16-le")).hexdigest()
+
+
+class Digest(urllib.request.HTTPDigestAuthHandler):
+    """The standard library version fails with non-ASCII characters in the password."""
+
+    def get_algorithm_impls(self, algorithm):
+        fn = {"MD5": hashlib.md5, "SHA": hashlib.sha1, "SHA-256": hashlib.sha256}.get(algorithm)
+        if not fn:
+            raise FritzError(f"unknown authentication algorithm {algorithm}")
+        hashed = lambda x: fn(x.encode()).hexdigest()
+        return hashed, lambda secret_, data: hashed(f"{secret_}:{data}")
+
+
+class Client:
+    def __init__(self, host, user, password, port=49000, timeout=15):
+        self.host, self.user, self.password, self.port, self.timeout = host, user, password, port, timeout
+        self.web = host if host.startswith("http") else "http://" + host
+        self.soap_base = f"http://{urllib.parse.urlsplit(self.web).hostname}:{port}"
+        self.sid, self._urls, self._lock = None, None, threading.Lock()
+        pm = urllib.request.HTTPPasswordMgrWithDefaultRealm()
+        pm.add_password(None, self.soap_base, user, password)
+        # never via a system proxy: the box is in the local network
+        self.plain = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.digest = urllib.request.build_opener(urllib.request.ProxyHandler({}), Digest(pm))
+
+    def login(self):
+        url = self.web + "/login_sid.lua?version=2"
+        root = ET.fromstring(self.plain.open(url, timeout=self.timeout).read())
+        wait = int(root.findtext("BlockTime") or 0)
+        if wait:
+            raise FritzError(f"the FRITZ!Box blocks logins for another {wait} seconds")
+        form = urllib.parse.urlencode({"username": self.user, "response": login_response(
+            root.findtext("Challenge"), self.password)}).encode()
+        root = ET.fromstring(self.plain.open(url, form, timeout=self.timeout).read())
+        sid = root.findtext("SID") or "0" * 16
+        if set(sid) == {"0"}:
+            raise FritzError("login rejected. Are user and password correct, and does the user have the permission "
+                             "'FRITZ!Box Settings'?")
+        self.sid = sid
+        return sid
+
+    def capture(self, interface, snaplen=1600):
+        """Opens the live capture. Closing the connection ends it."""
+        try:
+            return self._capture(interface, snaplen)
+        except TimeoutError as e:
+            raise Busy(f"interface {interface} delivers nothing. Is another capture already running there?") from e
+
+    def _cgi_stop(self, timeout, **q):
+        # The box often only answers once the capture has really ended. The command takes effect right away,
+        # so do not wait for it.
+        q = urllib.parse.urlencode({"sid": self.sid or self.login(), "capture": "Stop", **q})
+        try:
+            self.plain.open(f"{self.web}/cgi-bin/capture_notimeout?{q}", timeout=timeout).close()
+        except OSError:
+            pass
+
+    def _buttons(self):
+        form = urllib.parse.urlencode({"sid": self.sid or self.login(), "page": "cap", "xhr": 1, "xhrId": "all"}).encode()
+        try:
+            page = self.plain.open(self.web + "/data.lua", form, timeout=self.timeout).read().decode("utf-8", "replace")
+        except OSError:
+            return None
+        buttons = {}
+        for tag in re.findall(r"<(?:button|input)\b[^>]*>", page.replace('\\"', '"')):
+            at = dict(re.findall(r'(\w+)="([^"]*)"', tag))
+            if "id" in at and "value" in at:
+                buttons[at["id"]] = at["value"]
+        return buttons
+
+    def capture_page(self):
+        """Short summary of the capture page for the diagnosis."""
+        b = self._buttons()
+        if b is None:
+            return "not readable"
+        return ", ".join(sorted(v for k, v in b.items() if k.startswith("uiStart_"))) or "no buttons recognised"
+
+    def stop_capture(self, interface):
+        """Ends one capture. The details needed are on the capture page of the box; False = unknown."""
+        buttons = self._buttons() or {}
+        for key, value in buttons.items():
+            if key.startswith("uiStart_") and value == interface:
+                parts = buttons.get("uiStop_" + key[8:], "").split(";")
+                if len(parts) == 3:
+                    self._cgi_stop(6, type=parts[0], minor=parts[1], iface=parts[2])
+                    return True
+        return False
+
+    def stop_captures(self):
+        """Ends all captures on the box, including stuck ones."""
+        self._cgi_stop(4, iface="stopall")
+
+    def logout(self):
+        """Do not pile up sessions, the box only allows a limited number."""
+        sid, self.sid = self.sid, None
+        if sid:
+            try:
+                self.plain.open(f"{self.web}/login_sid.lua?version=2&logout=1&sid={sid}", timeout=5).close()
+            except OSError:
+                pass
+
+    def keepalive(self):
+        if self.sid:
+            self.plain.open(f"{self.web}/login_sid.lua?version=2&sid={self.sid}", timeout=self.timeout).close()
+
+    def _capture(self, interface, snaplen):
+        if not self.sid:
+            self.login()
+        q = urllib.parse.urlencode({"sid": self.sid, "capture": "Start", "snaplen": snaplen, "filter": "",
+                                    "ifaceorminor": interface})
+        r = self.plain.open(f"{self.web}/cgi-bin/capture_notimeout?{q}", timeout=STALL)
+        if "html" in r.headers.get("Content-Type", ""):
+            r.close()
+            self.sid = None
+            raise FritzError(f"interface {interface} delivers no capture")
+        return r
+
+    def call(self, service, action, **args):
+        with self._lock:
+            if self._urls is None:
+                desc = ET.fromstring(self.plain.open(self.soap_base + "/tr64desc.xml", timeout=self.timeout).read())
+                self._urls = {}
+                for s in desc.iter():
+                    if s.tag.endswith("}service"):
+                        kids = {k.tag.split("}")[1]: k.text for k in s}
+                        self._urls[kids["serviceType"]] = kids["controlURL"]
+        if service not in self._urls:
+            raise FritzError(f"the FRITZ!Box does not offer {service.split(':')[-2]}. Is access for applications allowed "
+                             "(Home Network > Network > Network Settings)?")
+        body = "".join(f"<{k}>{v}</{k}>" for k, v in args.items())
+        xml = ('<?xml version="1.0" encoding="utf-8"?><s:Envelope '
+               'xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+               's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+               f'<u:{action} xmlns:u="{service}">{body}</u:{action}></s:Body></s:Envelope>')
+        req = urllib.request.Request(self.soap_base + self._urls[service], xml.encode(), {
+            "Content-Type": 'text/xml; charset="utf-8"', "SoapAction": f"{service}#{action}"})
+        try:
+            root = ET.fromstring(self.digest.open(req, timeout=self.timeout).read())
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", "replace")
+            try:
+                msg = next(x.text for x in ET.fromstring(text).iter() if x.tag.endswith("errorDescription"))
+            except (ET.ParseError, StopIteration):
+                msg = "login rejected" if e.code == 401 else f"HTTP {e.code}"
+            raise FritzError(f"{action}: {msg}") from e
+        out = {}
+        for el in root.iter():
+            if el.tag.startswith("New"):
+                out[el.tag] = el.text or ""
+        return out
+
+    def hosts(self):
+        path = self.call(HOSTS, "X_AVM-DE_GetHostListPath")["NewX_AVM-DE_HostListPath"]
+        root = ET.fromstring(self.plain.open(self.soap_base + path, timeout=self.timeout).read())
+        return [{"ip": i.findtext("IPAddress"), "mac": i.findtext("MACAddress"),
+                 "name": i.findtext("X_AVM-DE_FriendlyName") or i.findtext("HostName")} for i in root.iter("Item")]
+
+    def wan_bytes(self):
+        """(received, sent) according to the box; 32-bit counters, so they wrap around."""
+        return (int(self.call(WAN, "GetTotalBytesReceived")["NewTotalBytesReceived"]),
+                int(self.call(WAN, "GetTotalBytesSent")["NewTotalBytesSent"]))
+
+    def cpu(self):
+        """CPU load in percent according to the energy monitor; None if the firmware delivers it differently."""
+        try:
+            form = urllib.parse.urlencode({"sid": self.sid or self.login(), "page": "ecoStat"}).encode()
+            data = json.loads(self.plain.open(self.web + "/data.lua", form, timeout=self.timeout).read())
+            series = data["data"]["cpuutil"]["series"][0]
+            return float(series[-1])
+        except (KeyError, IndexError, ValueError, TypeError, OSError):
+            return None
+
+
+class FritzBox(Module):
+    title = "FRITZ!Box"
+
+    def __init__(self, name, cfg, app):
+        super().__init__(name, cfg, app)
+        self.client = Client(cfg.get("host", "fritz.box"), cfg.get("user", ""), secret(cfg),
+                             cfg.get("tr064_port", 49000))
+        self.interface = cfg.get("interface", "1-lan")
+        self.stream, self.capture_state, self.hosts_state = None, ref("fb.capture_off"), ref("fb.hosts_unread")
+        self.running = False
+        self.active = None
+        self.coverage, self.coverage_why, self._wan, self._sum, self._low = None, "", None, [0, 0, 0], False
+
+    def start(self):
+        super().start()
+        if self.cfg.get("capture", True):
+            threading.Thread(target=self._capture_loop, name="capture", daemon=True).start()
+
+    def run(self):  # inventory
+        while not self.stopping.is_set():
+            hosts = self.client.hosts()
+            self.app.registry.update_hosts(hosts)
+            self.ready, self.hosts_state = True, ref("fb.hosts", n=len(hosts))
+            self._state(self.capture_state)
+            for _ in range(4):
+                if self.cfg.get("capture", True):
+                    self._check_coverage()
+                if self.stopping.wait(30):
+                    return
+
+    def _check_coverage(self):
+        """Compares the capture with the counters of the box. After a restart of the box packet acceleration is on
+        again, and the capture suddenly shows only fractions. That must not go unnoticed."""
+        try:
+            wan = self.client.wan_bytes()
+        except (FritzError, KeyError, ValueError, OSError) as e:
+            self.log.debug("WAN counters: %s", e)
+            return
+        st = self.app.engine.stats
+        now, old = (wan, (st["bytes"], st["unassigned"]), self.running and self.active == self.interface), self._wan
+        self._wan = now
+        if not old or not (old[2] and now[2]):
+            return
+        box = sum((b - a) % 2 ** 32 for a, b in zip(old[0], now[0]))
+        if box > 3e9:  # counters were reset
+            return
+        self._sum[0] += box
+        self._sum[1] += now[1][0] - old[1][0]
+        self._sum[2] += now[1][1] - old[1][1]
+        if self._sum[0] < 100e6:
+            return
+        self.coverage = min(100, round(100 * self._sum[1] / self._sum[0]))
+        other, self._sum = min(100, round(100 * self._sum[2] / self._sum[0])), [0, 0, 0]
+        low = self.coverage < 60
+        if not low:
+            self.coverage_why = ""
+        elif other > 20:
+            self.coverage_why = ref("fb.coverage_unassigned", other=other)
+        else:
+            self.coverage_why = ref("fb.coverage_missing")
+        self._state(self.capture_state)
+        if low and not self._low:
+            self.app.message(ref("fb.coverage_subject"), ref("fb.coverage_text", n=self.coverage, why=self.coverage_why))
+        self._low = low
+
+    def _capture_loop(self):
+        wait, stage, stopped_at, ended_at = 5, 0, 0, 0
+        while not self.stopping.is_set():
+            t0 = time.monotonic()
+            got, why = self._attempt(self.interface)
+            if self.stopping.is_set():
+                break
+            if got:  # ran and broke off
+                stage = 0
+                wait, ended_at = (5 if got > 1000 else min(wait * 2, 60)), time.monotonic()
+                self.log.warning("capture interrupted after %s packets and %.0f s: %s. Retrying in %s s",
+                                 got, time.monotonic() - t0, _text(why), wait)
+                self._state(ref("fb.interrupted", why=why))
+                self.stopping.wait(wait)
+                continue
+            # Not a single packet. An empty answer means: another capture is running there. Only a file header: unclear.
+            self.log.warning("no capture on %s: %s", self.interface, _text(why))
+            self._state(ref("fb.interrupted", why=why))
+            if why["k"] not in ("fb.why.busy", "fb.why.aborts"):  # login or network: do not hammer
+                wait = min(max(wait, 15) * 2, 300)
+                self.stopping.wait(wait)
+                continue
+            now = time.monotonic()
+            foreign = ended_at and now - ended_at < 180  # just ended: someone else wants to capture
+            if stage > 1 and now - stopped_at > 900:
+                stage = 0
+            if why["k"] == "fb.why.busy" and not foreign and stage < 2:  # first end the one, next time all
+                stage, stopped_at = stage + 1, now
+                if self._unblock(stage):
+                    continue
+            if self.interface != FALLBACK:
+                self.log.info("falling back to %s for 5 minutes", FALLBACK)
+                got, why = self._attempt(FALLBACK, limit=300)
+                if got and not self.stopping.is_set():
+                    wait = 5
+                    continue
+                self.log.warning("no capture on %s: %s", FALLBACK, _text(why))
+            wait = min(wait * 2, 60)
+            self._state(ref("fb.interrupted", why=why))
+            self.stopping.wait(wait)
+        self.client.logout()
+
+    def _unblock(self, stage):
+        """Ends the old capture. True if another attempt is worthwhile."""
+        try:
+            if stage == 1 and self.client.stop_capture(self.interface):
+                self.log.info("ended the old capture on %s, trying again", self.interface)
+            else:
+                self.log.info("ending all captures of the FRITZ!Box, trying again")
+                self.client.stop_captures()
+        except Exception as e:
+            self.log.warning("ending failed: %s", e)
+            return False
+        self.client.logout()
+        self.stopping.wait(2)
+        return True
+
+    def _attempt(self, interface, limit=None):
+        """One capture from start to end: (number of packets, reason for the end as a translatable message)."""
+        before, why = self.app.engine.stats["packets"], ref("fb.why.ended")
+        try:
+            self._capture(interface, limit)
+        except TimeoutError:
+            why = ref("fb.why.stall", s=STALL, iface=interface)
+        except Busy:
+            why = ref("fb.why.busy", iface=interface)
+        except Exception as e:
+            why = ref("fb.why.error", error=str(e))
+        finally:
+            self.running = False
+        got = self.app.engine.stats["packets"] - before
+        if not got and why["k"] == "fb.why.ended":
+            why = ref("fb.why.aborts", iface=interface)
+        if not self.stopping.is_set():
+            self.client.logout()
+        return got, why
+
+    def _state(self, text):
+        self.capture_state = text
+        cover = "" if self.coverage is None else ref("fb.coverage", n=self.coverage)
+        self.status = ref("fb.status", capture=text, cover=cover, hosts=self.hosts_state)
+
+    def _capture(self, interface=None, limit=None):
+        interface = interface or self.interface
+        engine, own = self.app.engine, {socket.inet_aton(a) for a in self.app.nets.own if "." in a}
+        with self.client.capture(interface, self.cfg.get("snaplen", 1600)) as r:
+            self.stream, self.active = r, interface
+            try:
+                reader = PcapReader(r.read1)
+            except (TimeoutError, PcapError) as e:
+                raise Busy(f"interface {interface} delivers nothing ({e}). Is another capture already running there?") from e
+            watch, loop, total, begin = interface.startswith("1-"), 0, 0, time.monotonic()
+            t0, alive, first = begin, begin, True
+            for ts, data, origlen in reader:
+                if self.stopping.is_set():
+                    return
+                now = time.monotonic()
+                if first:  # it only really runs with the first packet
+                    first, self.running = False, True
+                    self.log.info("capture running on %s", interface)
+                    self._state(ref("fb.running_fallback" if interface != self.interface else "fb.running", iface=interface))
+                if limit and now - begin > limit:
+                    return
+                if now - alive > 240:
+                    alive = now
+                    threading.Thread(target=self._keepalive, daemon=True).start()
+                if watch:
+                    # On the LAN interface the capture could capture itself and build up
+                    total += origlen
+                    if data[12:14] == b"\x08\x00" and data[30:34] in own and data[34:36] in (b"\x00\x50", b"\x01\xbb"):
+                        loop += origlen
+                        if loop > 5e6 and loop > total * .5 and now - t0 < 10:
+                            self.interface = "3-0"
+                            raise FritzError("feedback loop detected, switching to interface 3-0")
+                    if now - t0 > 10:
+                        loop, total, t0 = 0, 0, now
+                engine.live_packet(ts, data, origlen, reader.linktype)
+
+    def _keepalive(self):
+        try:
+            self.client.keepalive()
+        except OSError as e:
+            self.log.debug("extending the session: %s", e)
+
+    def stop(self):
+        super().stop()
+        if self.active:  # tell the box, otherwise it keeps the interface occupied
+            t = threading.Thread(target=self._stop_quietly, daemon=True)
+            t.start()
+            t.join(5)
+        try:
+            self.stream.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+        except (AttributeError, OSError):
+            pass
+
+    def _stop_quietly(self):
+        try:
+            self.client.stop_capture(self.active)
+        except Exception as e:
+            self.log.debug("ending the capture: %s", e)
+
+    def block_device(self, dev, on):
+        state = self.client.call(FILTER, "GetWANAccessByIP", NewIPv4Address=dev["ip4"])
+        if on and state.get("NewDisallow") == "1":
+            raise FritzError("the device is already blocked there")
+        self.client.call(FILTER, "DisallowWANAccessByIP", NewIPv4Address=dev["ip4"], NewDisallow=int(on))

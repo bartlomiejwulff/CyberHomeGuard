@@ -1,0 +1,646 @@
+"""Web interface and JSON API. Login required, no external files, no telemetry.
+
+Texts made on the server (alert texts, guidance, module status, errors) are rendered in the language the browser
+asks for with the X-Lang header; everything else is translated in the browser (see /i18n/<lang>.json).
+"""
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .. import __version__, i18n, ipinfo, playbook
+from ..names import CATEGORIES, base_domain
+from ..policy import UI, PolicyError
+from ..rules import DEFAULTS, RANK, RULES
+from ..store import day_start, local_day
+
+log = logging.getLogger("web")
+HERE = os.path.dirname(__file__)
+STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+          "/app.css": ("app.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+       "manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+SESSION = 30 * 86400
+COOKIE = "chg"
+RATINGS = ("open", "harmless", "confirmed")
+
+
+def hash_password(pw, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    return salt.hex() + "$" + hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()
+
+
+def check_password(pw, stored):
+    salt = bytes.fromhex(stored.split("$")[0])
+    return hmac.compare_digest(hash_password(pw, salt), stored)
+
+
+class ApiError(Exception):
+    """Carries a translatable message: ApiError("err.key", code, param=...)."""
+
+    def __init__(self, key, code=400, **params):
+        super().__init__(key)
+        self.key, self.code, self.params = key, code, params
+
+
+def traffic_type(z):
+    """Rough guess from volumes, shown as a guess in the interface (type.<code>)."""
+    up, down, n = z["up"], z["down"], max(z["conns"], 1)
+    if not up and not down:
+        return "dns_only" if z["dns"] else ""
+    if down > 20e6 and down > 15 * up:
+        return "streaming"
+    if up > 2e6 and up > 2 * down:
+        return "mostly_sending"
+    if n >= 5 and (up + down) / n < 30000:
+        return "short_messages"
+    return ""
+
+
+def _is_ip(text):
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        return False
+
+
+NAME = "coalesce(d.name,d.hostname,d.ip4,d.key)"
+SEVERITY = "min(CASE a.level WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END), "
+
+
+class Api:
+    def __init__(self, app):
+        self.app, self.store = app, app.store
+        self._local = threading.local()  # the language is per request, and requests run in parallel threads
+
+    @property
+    def lang(self):
+        return getattr(self._local, "lang", self.app.lang)
+
+    @lang.setter
+    def lang(self, value):
+        self._local.lang = value
+
+    def t(self, key, **params):
+        return i18n.t(self.lang, key, **params)
+
+    def text(self, stored):
+        """Stored message or reference -> text in the requested language."""
+        if isinstance(stored, dict):
+            return i18n.t(self.lang, stored["k"], **stored.get("p", {})) if "k" in stored else ""
+        return i18n.render(stored, self.lang)
+
+    # ---------------------------------------------------------------- reading
+
+    def span(self, q):
+        days = {"today": 1, "7": 7, "30": 30}.get(q.get("range", "today"))
+        if not days:
+            raise ApiError("err.unknown_range")
+        first = local_day(time.time()) - days + 1
+        return days, first, int(day_start(first) // 3600)
+
+    def coverage_why(self):
+        return next((self.text(m.coverage_why) for m in self.app.modules if getattr(m, "coverage_why", "")), "")
+
+    def get_status(self, q):
+        e, p = self.app.engine, self.app.policy
+        cap = any(hasattr(m, "interface") or m.name == "interface" for m in self.app.modules)
+        fault = next((m.capture_state for m in self.app.modules if isinstance(getattr(m, "capture_state", None), dict)
+                      and m.capture_state["k"] == "fb.interrupted"), None)
+        return {"version": __version__, "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
+                "dns": e.stats["dns"], "lag": round(e.lag, 1), "last_packet": e.last_packet, "capture": cap,
+                "fault": self.text(fault) if fault else "",
+                "coverage": next((m.coverage for m in self.app.modules if getattr(m, "coverage", None) is not None), None),
+                "coverage_why": self.coverage_why(),
+                "open": self.store.one("SELECT count(*) n FROM alert WHERE state='open'")["n"],
+                "new": self.store.one("SELECT count(DISTINCT incident) n FROM alert WHERE state IN ('new','open')")["n"],
+                "blocks": len(p.active()), "device_blockable": bool(p.blocker(None)),
+                "domain_blockable": bool(p.blocker("x.de")), "categories": list(CATEGORIES), "language": self.app.lang,
+                "modules": [{"name": m.name, "title": m.title, "ok": m.ready, "status": self.text(m.status),
+                             "abilities": [self.t("ability." + a) for a in m.abilities()]} for m in self.app.modules]}
+
+    def series(self, rows, days, first, hour0):
+        if days == 1:
+            got = {r["hour"]: r for r in rows}
+            return [{"t": h * 3600, "up": got.get(h, {}).get("up", 0), "down": got.get(h, {}).get("down", 0)}
+                    for h in range(hour0, int(time.time() // 3600) + 1)]
+        got = {}
+        for r in rows:
+            g = got.setdefault(local_day(r["hour"] * 3600), [0, 0])
+            g[0] += r["up"]
+            g[1] += r["down"]
+        return [{"t": day_start(d), "up": got.get(d, [0, 0])[0], "down": got.get(d, [0, 0])[1]}
+                for d in range(first, first + days)]
+
+    def get_overview(self, q):
+        days, first, hour0 = self.span(q)
+        prev = hour0 - days * 24
+        tot = self.store.one("SELECT coalesce(sum(up),0) up, coalesce(sum(down),0) down FROM traffic WHERE hour>=?", hour0)
+        # compare only up to the same time of day, otherwise every morning looks like a decline
+        same = int(time.time() // 3600) - days * 24
+        old = self.store.one("SELECT sum(up) up, sum(down) down FROM traffic WHERE hour>=? AND hour<=?", prev, same)
+        rows = self.store.q("SELECT hour, sum(up) up, sum(down) down FROM traffic WHERE hour>=? GROUP BY hour", hour0)
+        devices = self.store.q(
+            f"SELECT d.id, {NAME} name, d.category, sum(up) up, sum(down) down FROM traffic t JOIN device d "
+            "ON d.id=t.device_id WHERE hour>=? GROUP BY d.id ORDER BY up DESC LIMIT 8", hour0)
+        return {"up": tot["up"], "down": tot["down"], "up_prev": old["up"], "down_prev": old["down"],
+                "series": self.series(rows, days, first, hour0), "devices": devices,
+                "targets": self.targets(first, None)[:8],
+                "active": self.store.one("SELECT count(DISTINCT device_id) n FROM traffic WHERE hour>=?", hour0)["n"],
+                "blocked": self.store.one("SELECT coalesce(sum(blocked),0) n FROM target WHERE day>=?", first)["n"],
+                "trackers": self.tracker_count(first),
+                "incidents": self.incidents("state IN ('new','open')", 5, severity=True)}
+
+    def tracker_count(self, first):
+        from ..names import matches
+        hosts = self.store.q("SELECT host, device_id FROM target WHERE day>=? GROUP BY host, device_id", first)
+        return len({h["device_id"] for h in hosts if matches(h["host"], self.app.rules.trackers)})
+
+    def targets(self, first, dev):
+        from ..names import matches
+        out = {}
+        for r in self.store.q("SELECT host, sum(up) up, sum(down) down, sum(conns) conns, sum(dns) dns, "
+                              "sum(blocked) blocked, count(DISTINCT device_id) devs FROM target WHERE day>=?"
+                              + (" AND device_id=?" if dev else "") + " GROUP BY host", first, *([dev] if dev else [])):
+            base = base_domain(r["host"])
+            o = out.setdefault(base, {"domain": base, "up": 0, "down": 0, "conns": 0, "dns": 0, "blocked": 0,
+                                      "hosts": [], "tracker": False, "threat": None})
+            for k in ("up", "down", "conns", "dns", "blocked"):
+                o[k] += r[k]
+            o["hosts"].append(r["host"])
+            o["tracker"] |= matches(r["host"], self.app.rules.trackers)
+            hit = self.app.threats.host(r["host"]) or (self.app.threats.ip(base) if _is_ip(base) else None)
+            o["threat"] = o["threat"] or (hit[0] if hit else None)
+        return sorted(out.values(), key=lambda o: (-o["up"], -o["dns"]))
+
+    def get_devices(self, q):
+        _, first, hour0 = self.span(q)
+        rows = self.store.q(f"SELECT d.*, {NAME} display, coalesce(t.up,0) up, coalesce(t.down,0) down, "
+                            "(SELECT count(*) FROM alert a WHERE a.device_id=d.id AND a.state IN ('new','open')) alerts, "
+                            "(SELECT count(*) FROM block b WHERE b.device_id=d.id AND b.domain IS NULL AND "
+                            "b.state IN ('active','error')) blocked FROM device d LEFT JOIN (SELECT device_id, sum(up) up, "
+                            "sum(down) down FROM traffic WHERE hour>=? GROUP BY device_id) t ON t.device_id=d.id "
+                            "ORDER BY up DESC, last_seen DESC", hour0)
+        return {"devices": rows}
+
+    def get_device(self, q):
+        dev_id = int(q["id"])
+        d = self.store.one(f"SELECT d.*, {NAME} display FROM device d WHERE id=?", dev_id)
+        if not d:
+            raise ApiError("err.device_not_found", 404)
+        days, first, hour0 = self.span(q)
+        d["addresses"] = [r["ip"] for r in self.store.q("SELECT ip FROM addr WHERE device_id=? ORDER BY last_seen DESC "
+                                                        "LIMIT 8", dev_id)]
+        allowed = {r["domain"]: r["allowed"] for r in self.store.q("SELECT domain, allowed FROM baseline "
+                                                                   "WHERE device_id=?", dev_id)}
+        blocks = {b["domain"]: b["id"] for b in self.app.policy.active() if b["device_id"] == dev_id}
+        targets = self.targets(first, dev_id)[:200]
+        info = {}
+        beat = {r["domain"]: r["seconds"] for r in self.store.q("SELECT * FROM rhythm WHERE device_id=?", dev_id)}
+        for r in self.store.q("SELECT * FROM insight WHERE device_id=? ORDER BY last_seen DESC", dev_id):
+            info.setdefault(r["host"], []).append({"kind": r["kind"], "value": i18n.label(r["value"], self.lang),
+                                                   "last": r["last_seen"]})
+        d["content"] = (d["category"] in self.app.rules.settings()[1]["content_categories"]
+                        and d["category"] != "unknown")
+        for z in targets:
+            z["findings"], z["interval"], z["type"] = info.get(z["domain"], []), beat.get(z["domain"]), traffic_type(z)
+            z["allowed"], z["block"] = allowed.get(z["domain"]), blocks.get(z["domain"])
+        rows = self.store.q("SELECT hour, up, down FROM traffic WHERE device_id=? AND hour>=?", dev_id, hour0)
+        return {"device": d, "targets": targets, "series": self.series(rows, days, first, hour0), "block": blocks.get(None),
+                "coverage_why": self.coverage_why(), "incidents": self.incidents("a.device_id=?", 8, dev_id)}
+
+    def alerts(self, where, limit, *args):
+        rows = self.store.q(f"SELECT a.*, {NAME} device FROM alert a LEFT JOIN device d ON d.id=a.device_id "
+                            f"WHERE {where} ORDER BY a.state='open' DESC, "
+                            "CASE a.level WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END * (a.state IN ('new','open')), "
+                            "a.last_ts DESC LIMIT " + str(int(limit)), *args)
+        for r in rows:
+            r["title"] = self.t(f"rule.{r['rule']}.title")
+            r["text"], r["note"] = self.text(r["text"]), self.text(r["note"])
+            r["scope_domain"] = RULES.get(r["rule"], {}).get("scope") == "target"
+        return rows
+
+    def get_alerts(self, q):
+        since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 6 * 86400))
+        stopped = self.store.q(f"SELECT g.device_id, {NAME} device, g.domain, sum(g.n) n, max(g.last) last FROM blocked_hit g "
+                               "LEFT JOIN device d ON d.id=g.device_id WHERE g.day>=? GROUP BY g.device_id, g.domain "
+                               "ORDER BY n DESC LIMIT 100", since)
+        everything = q.get("filter") == "all"
+        return {"incidents": self.incidents("1=1" if everything else "state IN ('new','open')", 200,
+                                            severity=not everything), "blocked": stopped}
+
+    # ---------------------------------------------------------------- incidents
+
+    def incidents(self, where, limit, *args, severity=False):
+        """Summary per incident. where applies to the alerts; an incident counts if one of them matches."""
+        ids = [r["incident"] for r in self.store.q(
+            f"SELECT a.incident, max(a.last_ts) t FROM alert a WHERE {where.replace('state', 'a.state')} "
+            f"GROUP BY a.incident ORDER BY max(a.state='open') DESC, "
+            f"{SEVERITY if severity else ''}"
+            f"t DESC LIMIT {int(limit)}", *args)]
+        if not ids:
+            return []
+        rows = self.store.q(f"SELECT a.*, {NAME} device, v.rating, v.note incident_note FROM alert a LEFT JOIN device d ON "
+                            f"d.id=a.device_id LEFT JOIN incident v ON v.id=a.incident WHERE a.incident IN "
+                            f"({','.join('?' * len(ids))}) ORDER BY a.id", *ids)
+        groups = {i: [] for i in ids}
+        for r in rows:
+            groups[r["incident"]].append(r)
+        return [self._summary(i, g) for i, g in groups.items() if g]
+
+    def _summary(self, vid, g):
+        top = min(g, key=lambda a: (RANK.get(a["level"], 9), a["id"]))
+        rules = {a["rule"] for a in g}
+        targets = list(dict.fromkeys(a["domain"] for a in g if a["domain"]))
+        title = self.t(f"rule.{top['rule']}.title")
+        if len(g) > 1:
+            title = self.t("incident.same", n=len(g), title=title) if len(rules) == 1 else \
+                self.t("incident.more", title=title, n=len(g) - 1)
+        return {"id": vid, "title": title, "level": top["level"], "rule": top["rule"], "device_id": top["device_id"],
+                "device": top["device"], "first": min(a["ts"] for a in g), "last": max(a["last_ts"] for a in g),
+                "alerts": len(g), "count": sum(a["count"] for a in g), "targets": targets[:6], "targets_total": len(targets),
+                "text": self.text(g[0]["text"]) if len(g) == 1 else "", "open": any(a["state"] == "open" for a in g),
+                "new": any(a["state"] == "new" for a in g), "rating": top["rating"] or "open",
+                "note": self.text(top["note"]), "alert": top["id"] if len(g) == 1 else None, "state": top["state"],
+                "scope_domain": RULES.get(top["rule"], {}).get("scope") == "target", "domain": top["domain"]}
+
+    def get_incident(self, q):
+        vid = int(q["id"])
+        alerts = self.alerts("a.incident=?", 200, vid)
+        if not alerts:
+            raise ApiError("err.incident_not_found", 404)
+        dev = self.store.one(f"SELECT d.*, {NAME} display FROM device d WHERE id=?", alerts[0]["device_id"]) or {}
+        v = self.store.one("SELECT * FROM incident WHERE id=?", vid) or {"note": "", "rating": "open"}
+        indicators, guides = {}, {}
+        for a in alerts:
+            a["details"] = json.loads(a.get("details") or "{}")
+            evs = a["details"].get("events", [])
+            last = evs[-1] if evs else {}
+            if a["rule"] not in guides:
+                vals = {"ip": last.get("remote"), "port": last.get("remote_port"), "lport": last.get("local_port"),
+                        "name": a["domain"] if a["domain"] and not a["domain"].startswith("Port ") else last.get("name"),
+                        "device": dev.get("display"), "device_ip": dev.get("ip4")}
+                guides[a["rule"]] = {"title": a["title"], **playbook.render(a["rule"], vals, self.lang)}
+            for x in [a["domain"]] + [e.get("remote") for e in evs]:
+                if x and " " not in x and len(indicators) < 8:
+                    indicators.setdefault(x, None)
+            for e in evs:  # findings may be labels
+                if "finding" in e:
+                    e["finding"] = i18n.label(e["finding"], self.lang)
+                if "service" in e:
+                    e["service"] = i18n.label(e["service"], self.lang)
+        first = min(a["ts"] for a in alerts)
+        last = max(a["last_ts"] for a in alerts)
+        return {"id": vid, "device": dev, "alerts": alerts, "guidance": list(guides.values()),
+                "note": v["note"], "rating": v["rating"], "first": first, "last": last,
+                "remotes": [self.context(x, dev.get("id")) for x in indicators],
+                "timeline": self.timeline(dev.get("id"), first, last, set(indicators)),
+                "evidence": [{"name": b["indicator"], "packets": b["packets"], "url": f"/api/evidence?d={b['device_id']}&i="
+                              + urllib.parse.quote(b["indicator"])} for b in self.store.q(
+                    f"SELECT * FROM evidence WHERE device_id=? AND indicator IN ({','.join('?' * len(indicators)) or 'NULL'})",
+                    dev.get("id"), *indicators)]}
+
+    def context(self, x, dev_id):
+        ip = _is_ip(x)
+        out = {"value": x, "ip": ip, "links": [{"title": t, "url": u} for t, u in ipinfo.links(x)]}
+        if ip:
+            out["name"] = ipinfo.reverse(x)
+            if self.app.asn:
+                out.update(self.app.asn.lookup(x) or {})
+            hit = self.app.threats.ip(x)
+        else:
+            hit = self.app.threats.host(x)
+        out["list"] = hit[0] if hit else None
+        others = self.store.q(f"SELECT DISTINCT {NAME} n FROM device d WHERE d.id<>? AND d.id IN (SELECT device_id FROM "
+                              "history WHERE remote=? OR host=? UNION SELECT device_id FROM target WHERE host=?) LIMIT 10",
+                              dev_id, x, x, x)
+        out["others"] = [o["n"] for o in others]
+        return out
+
+    def timeline(self, dev_id, first, last, marks):
+        """What the device did ten minutes before and after the incident."""
+        spans = [(first - 600, first + 600)] + ([(last - 600, last + 600)] if last - first > 1200 else [])
+        rows = []
+        for a, b in spans:
+            rows += self.store.q("SELECT * FROM history WHERE device_id=? AND minute BETWEEN ? AND ? ORDER BY minute, "
+                                 "up+down DESC LIMIT 250", dev_id, int(a // 60), int(b // 60))
+        for r in rows:
+            r["hit"] = r["remote"] in marks or r["host"] in marks or base_domain(r["host"]) in marks
+        return rows
+
+    def post_incident(self, b):
+        vid = int(b["id"])
+        if not self.store.one("SELECT 1 FROM alert WHERE incident=?", vid):
+            raise ApiError("err.incident_not_found", 404)
+        if b.get("rating", "open") not in RATINGS:
+            raise ApiError("err.unknown_rating")
+        self.store.x("INSERT OR IGNORE INTO incident(id) VALUES(?)", vid)
+        if "note" in b:
+            self.store.x("UPDATE incident SET note=?, changed=? WHERE id=?", str(b["note"])[:2000], time.time(), vid)
+        if "rating" in b:
+            self.store.x("UPDATE incident SET rating=?, changed=? WHERE id=?", b["rating"], time.time(), vid)
+            if b["rating"] == "harmless":
+                self.store.x("UPDATE alert SET state='done' WHERE incident=? AND state='new'", vid)
+        if b.get("action") == "seen":
+            self.store.x("UPDATE alert SET state='done' WHERE incident=? AND state='new'", vid)
+        return {}
+
+    def evidence(self, q):
+        """(file name, path) of an evidence file."""
+        b = self.store.one("SELECT * FROM evidence WHERE device_id=? AND indicator=?", int(q["d"]), q["i"])
+        if not b:
+            raise ApiError("err.evidence_not_found", 404)
+        safe = re.sub(r"[^A-Za-z0-9.-]+", "_", q["i"])[:60]
+        return f"cyberhomeguard-{safe}.pcap", os.path.join(self.app.data_dir, "evidence", b["file"])
+
+    def get_blocks(self, q):
+        rows = self.store.q(f"SELECT b.*, {NAME} device FROM block b LEFT JOIN device d ON d.id=b.device_id "
+                            "ORDER BY b.state='released', b.created DESC LIMIT 100")
+        for r in rows:
+            r["reason"] = self.text(r["reason"])
+        log_rows = self.store.q("SELECT * FROM audit ORDER BY ts DESC LIMIT 50")
+        for r in log_rows:
+            r["who"] = self.t("who." + r["who"]) if r["who"] in ("ui", "auto", "timeout", "system") else r["who"]
+            r["text"] = self.text(r["text"])
+        return {"blocks": rows, "log": log_rows}
+
+    def get_settings(self, q):
+        rules, val = self.app.rules.settings()
+        for k, r in rules.items():
+            r["title"], r["info"] = self.t(f"rule.{k}.title"), self.t(f"rule.{k}.info")
+        return {"rules": rules, "values": val, "categories": list(CATEGORIES),
+                "exceptions": sorted(self.app.threats.ignore)}
+
+    # ---------------------------------------------------------------- changing
+
+    def post_mode(self, b):
+        failed = self.app.policy.set_mode(b.get("mode"))
+        return {"failed": len(failed)}
+
+    def post_device(self, b):
+        dev = self.store.one("SELECT * FROM device WHERE id=?", int(b["id"]))
+        if not dev:
+            raise ApiError("err.device_not_found", 404)
+        if "name" in b:
+            self.store.x("UPDATE device SET name=? WHERE id=?", str(b["name"]).strip()[:60] or None, dev["id"])
+        if "category" in b:
+            if b["category"] not in CATEGORIES:
+                raise ApiError("err.unknown_category")
+            self.store.x("UPDATE device SET category=?, category_manual=1 WHERE id=?", b["category"], dev["id"])
+        for k in ("strict", "protected", "muted"):
+            if k in b:
+                self.store.x(f"UPDATE device SET {k}=? WHERE id=?", int(bool(b[k])), dev["id"])
+                if k == "strict" and b[k]:  # approved list = everything seen so far, the learning phase ends
+                    self.store.x("UPDATE device SET learn_until=min(learn_until,?) WHERE id=?", time.time(), dev["id"])
+        return {}
+
+    def post_target(self, b):
+        self.store.x("INSERT INTO baseline VALUES(?,?,?,?) ON CONFLICT(device_id,domain) DO UPDATE SET "
+                     "allowed=excluded.allowed", int(b["id"]), str(b["domain"])[:253], time.time(), int(bool(b["allowed"])))
+        return {}
+
+    def post_alert(self, b):
+        action = b.get("action")
+        if action == "all_seen":
+            self.store.x("UPDATE alert SET state='done' WHERE state='new'")
+        elif action == "seen":
+            self.store.x("UPDATE alert SET state='done' WHERE id=? AND state='new'", int(b["id"]))
+        elif action == "exception":
+            a = self.store.one("SELECT * FROM alert WHERE id=?", int(b["id"]))
+            if not a or a["rule"] not in ("threat", "suspicious_ip"):
+                raise ApiError("err.only_list_hits")
+            hit = self.app.threats.host(a["domain"])
+            self.app.threats.set_ignore(self.app.threats.ignore | {hit[1] if hit else a["domain"]})
+            self.store.x("UPDATE alert SET state='done', note=? WHERE domain=? AND rule=? AND state IN ('new','open')",
+                         i18n.msg("note.false_alarm"), a["domain"], a["rule"])
+        elif action in ("block", "reject"):
+            self.app.policy.decide(int(b["id"]), action == "block", self.minutes(b))
+        else:
+            raise ApiError("err.unknown_action")
+        return {}
+
+    @staticmethod
+    def minutes(b):
+        m = b.get("minutes")
+        if m is None:
+            return None
+        if not isinstance(m, int) or not 1 <= m <= 525600:
+            raise ApiError("err.invalid_duration")
+        return m
+
+    def post_block(self, b):
+        self.app.policy.block(int(b["id"]), b.get("domain") or None, self.minutes(b), UI)
+        return {}
+
+    def post_release(self, b):
+        ids = [x["id"] for x in self.app.policy.active()] if b.get("all") else [int(b["id"])]
+        bad = [i for i in ids if not self.app.policy.release(i)]
+        if bad:
+            raise ApiError("err.release_failed", 502)
+        return {}
+
+    def post_settings(self, b):
+        rules = self.store.get("rules", {})
+        for name, ch in b.get("rules", {}).items():
+            if name not in RULES:
+                raise ApiError("err.unknown_rule")
+            new = rules.setdefault(name, {})
+            if "action" in ch:
+                if ch["action"] not in ("report", "ask", "block"):
+                    raise ApiError("err.unknown_action")
+                new["action"] = ch["action"]
+            for k in ("enabled", "mail"):
+                if k in ch:
+                    new[k] = bool(ch[k])
+        self.store.set("rules", rules)
+        val = self.store.get("values", {})
+        for k, v in b.get("values", {}).items():
+            if k in ("categories", "content_categories"):
+                val[k] = [x for x in v if x in CATEGORIES]
+            elif k in ("evidence", "report_blocked"):
+                val[k] = bool(v)
+            elif k in DEFAULTS and isinstance(v, (int, float)) and 1 <= v <= 100000:
+                val[k] = v
+            else:
+                raise ApiError("err.invalid_value")
+        self.store.set("values", val)
+        return {}
+
+    def post_exception(self, b):
+        self.app.threats.set_ignore(self.app.threats.ignore - {str(b["remove"])})
+        return {}
+
+    def post_testmail(self, b):
+        mods = [m for m in self.app.modules if m.report]
+        if not mods:
+            raise ApiError("err.no_mail")
+        lang = self.app.lang
+        try:
+            mods[0].report(i18n.t(lang, "mail.test_subject"), i18n.t(lang, "mail.test_text") + "\n")
+        except Exception as e:
+            raise ApiError("err.send_failed", 502, error=str(e)) from e
+        return {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version, sys_version, protocol_version = "CyberHomeGuard", "", "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        log.debug(fmt, *args)
+
+    @property
+    def lang(self):
+        return i18n.pick(self.headers.get("X-Lang") or self.server.api.app.lang)
+
+    def error(self, code, key, **params):
+        return self.reply(code, {"error": i18n.t(self.lang, key, **params)})
+
+    def reply(self, code, body, ctype="application/json", extra=()):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype if "pcap" in ctype else ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store" if ctype == "application/json" else "no-cache")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def authed(self):
+        c = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+        if not c:
+            return False
+        return self.server.sessions.get(self.server.key(c.value), 0) > time.time()
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if path in STATIC:
+            name, ctype = STATIC[path]
+            with open(os.path.join(HERE, name), "rb") as f:
+                return self.reply(200, f.read(), ctype)
+        m = re.fullmatch(r"/i18n/([a-z]{2})\.json", path)
+        if m:  # public: only the texts of the interface
+            return self.reply(200, i18n.catalog(m[1]), "application/json")
+        if path == "/api/evidence":
+            if not self.authed():
+                return self.error(401, "err.login_needed")
+            try:
+                name, file = self.server.api.evidence(dict(urllib.parse.parse_qsl(query)))
+                with open(file, "rb") as f:
+                    data = f.read()
+            except (ApiError, KeyError, ValueError, OSError):
+                return self.error(404, "err.evidence_not_found")
+            return self.reply(200, data, "application/vnd.tcpdump.pcap",
+                              [("Content-Disposition", f'attachment; filename="{name}"')])
+        if path == "/health":
+            return self.reply(200, {"ok": True})
+        m = re.fullmatch(r"/api/([a-z]+)", path)
+        if not m:
+            return self.error(404, "err.not_found")
+        self.dispatch("get_" + m[1], dict(urllib.parse.parse_qsl(query)))
+
+    def do_POST(self):
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            n = -1
+        if not 0 <= n <= 65536:
+            self.close_connection = True
+            return self.error(413, "err.too_large")
+        raw = self.rfile.read(n)
+        # own header: foreign web pages cannot set it without a CORS permission
+        if self.headers.get("X-CyberHomeGuard") != "1":
+            return self.error(403, "err.rejected")
+        try:
+            body = json.loads(raw or b"{}")
+            assert isinstance(body, dict)
+        except (ValueError, AssertionError):
+            return self.error(400, "err.invalid_request")
+        if self.path == "/api/login":
+            return self.login(body)
+        if self.path == "/api/logout":
+            c = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+            if c:
+                self.server.sessions.pop(self.server.key(c.value), None)
+                self.server.save()
+            return self.reply(200, {})
+        m = re.fullmatch(r"/api/([a-z]+)", self.path)
+        self.dispatch("post_" + m[1] if m else "", body)
+
+    def dispatch(self, name, arg):
+        if not self.authed():
+            return self.reply(401, {"error": i18n.t(self.lang, "err.login_needed"),
+                                    "configured": bool(self.server.password())})
+        fn = getattr(self.server.api, name, None) if name.startswith(("get_", "post_")) else None
+        if not fn:
+            return self.error(404, "err.not_found")
+        self.server.api.lang = self.lang
+        try:
+            result = fn(arg)
+        except (ApiError, PolicyError) as e:
+            return self.reply(getattr(e, "code", 409), {"error": i18n.t(self.lang, e.key, **e.params)})
+        except (KeyError, ValueError, TypeError):
+            return self.error(400, "err.invalid_request")
+        except Exception:
+            log.exception("error in %s", name)
+            return self.error(500, "err.internal")
+        try:
+            self.reply(200, result)
+        except BrokenPipeError:
+            pass
+
+    def login(self, body):
+        stored, srv = self.server.password(), self.server
+        if not stored:
+            return self.error(409, "err.no_password")
+        ip = self.client_address[0]
+        with srv.lock:
+            tries = [t for t in srv.tries.get(ip, []) if time.time() - t < 300]
+            if len(tries) >= 5:
+                return self.error(429, "err.too_many_tries")
+            srv.tries[ip] = tries + [time.time()]
+        if not check_password(str(body.get("password", ""))[:500], stored):
+            return self.error(403, "err.wrong_password")
+        token = secrets.token_urlsafe(32)
+        with srv.lock:
+            srv.tries.pop(ip, None)
+            srv.sessions[srv.key(token)] = time.time() + SESSION
+        srv.save()
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        self.reply(200, {}, extra=[("Set-Cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                                                  f"Max-Age={SESSION}{secure}")])
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, app):
+        w = app.cfg["web"]
+        super().__init__((w["listen"], w["port"]), Handler)
+        self.api, self.store, self.lock, self.tries = Api(app), app.store, threading.Lock(), {}
+        self.sessions = {k: v for k, v in self.store.get("sessions", {}).items() if v > time.time()}
+
+    def password(self):
+        return self.store.get("password")
+
+    def key(self, token):
+        # depends on the password: changing it invalidates all old logins
+        return hashlib.sha256(f"{token}|{self.password()}".encode()).hexdigest()
+
+    def save(self):
+        with self.lock:
+            self.sessions = {k: v for k, v in self.sessions.items() if v > time.time()}
+            self.store.set("sessions", self.sessions)

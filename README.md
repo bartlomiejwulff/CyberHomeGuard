@@ -1,0 +1,167 @@
+# CyberHomeGuard
+
+**[Deutsch](README.de.md)** · English
+
+Shows which device in your home network talks to where, when and how much, reports anything suspicious by mail and
+blocks on request. Made for the home network behind a FRITZ!Box: it runs *next to* the router, not in between. If
+CyberHomeGuard fails, the internet keeps working.
+
+Plain Python without extra packages, no cloud, no telemetry. The only outbound traffic is the daily download of the
+threat lists. Web interface in English, German and Polish.
+
+<p align="center">
+  <img src="docs/overview.png" width="270" alt="Overview">
+  <img src="docs/incident.png" width="270" alt="Incident page">
+</p>
+
+*Screenshots of the demo with made-up data (`cyberhomeguard demo`).*
+
+## Two modes
+
+| | Monitor (default) | Action |
+|---|---|---|
+| Recording, statistics, alerts | yes | yes |
+| Propose blocks or block by hand | no | yes |
+| Block automatically | no | only for rules you set to it |
+
+Switching back to Monitor releases all blocks. Switching to Action only turns existing alerts into proposals.
+Devices marked “Never block” are never touched. There are never more than five automatic blocks per hour.
+
+## Installation (LXC or VM with Debian 12/13)
+
+1–2 cores, 512 MB RAM, 8 GB disk, fixed IP in the home network. Python 3.11 or newer.
+
+1. In the FRITZ!Box under System > FRITZ!Box Users, create a separate user with the permission
+   “FRITZ!Box Settings”, without access from the internet. Under Home Network > Network > Network Settings,
+   allow “Access for applications”.
+2. Download and install:
+
+       git clone https://github.com/<owner>/cyberhomeguard.git
+       cd cyberhomeguard && sudo ./install.sh
+
+3. Follow the four steps shown. Later, `cyberhomeguard config` is enough: edit, check, restart.
+   `cyberhomeguard test-fritzbox` takes about two minutes, its output contains no names, targets or credentials
+   and ends with the matching capture interface. As a cross-check the test transfers about 175 MB to and from
+   speed.cloudflare.com.
+
+To update, run `install.sh` of the new version. To look first: `cyberhomeguard demo --port 8091` shows the interface
+with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.
+
+**Coming from Heimwaechter?** `install.sh` finds the old installation and takes over configuration, database,
+password and evidence files. The old installation is stopped but left in place, so you can go back.
+
+### Packet acceleration
+
+Many FRITZ!Boxes route running connections past the capture via packet acceleration. CyberHomeGuard then still
+sees who contacts whom, but hardly any volumes. Fix: Help and Info > FRITZ!Box Support > packet acceleration
+inactive. This costs CPU power of the box and only lasts until its next restart. CyberHomeGuard keeps comparing the
+capture with the counters of the box and reports by mail and in the interface when something is missing again.
+
+### Speed and busy interfaces
+
+A running capture can slow the FRITZ!Box down, because it has to copy every packet. `test-fritzbox` measures the
+speed with and without capture. Often helpful: `snaplen = 512` under `[module.fritzbox]`; some browsers' target
+names are then missing.
+
+The box allows only one capture per interface. Before test and diagnosis: `systemctl stop cyberhomeguard`. If the
+interface is busy, the service ends the old capture itself, if necessary all on the box (at most every 15 minutes),
+and meanwhile falls back to `3-0`. By hand: `cyberhomeguard stop-captures`. If the capture breaks off for another
+reason, `cyberhomeguard diagnose` (about four minutes) tries the variants one by one. The output contains only numbers.
+
+## What is checked
+
+**Known threats**, for all devices and without a learning phase: domains and IPs are compared with these lists. They
+are downloaded once a day, the comparison runs locally, nobody learns about your browsing.
+
+| List | Content |
+|---|---|
+| HaGeZi Threat Intelligence Feeds ([github.com/hagezi/dns-blocklists](https://github.com/hagezi/dns-blocklists), GPL-3.0) | about 800,000 domains, 37,000 IPs |
+| Spamhaus DROP (© The Spamhaus Project, [spamhaus.org/drop](https://www.spamhaus.org/drop/)) | networks used by criminals |
+| ThreatFox by abuse.ch, optional with your own key | C2 servers with port and malware name |
+
+Lookups that a filter already blocked (AdGuard, the own DNS, or any answer that leads nowhere: 0.0.0.0, ::, NXDOMAIN,
+REFUSED) do not raise an alert, because no contact happened. They are counted under Alerts > Blocked threats. An alert
+only comes when a watched device (TV, IoT, camera) keeps trying, or when “Also report blocked threats” is on. A real
+connection to a listed domain is always reported, even if the lookup was blocked. New lists are also compared with the
+stored targets of the last weeks.
+
+**Unusual behaviour**: contact in a fixed rhythm, many failed lookups of random domains, very many targets per hour,
+services like Telnet or sending mail, new targets, DNS bypass, fixed IPs without DNS and uploads. Apart from the random
+domains, this applies only to the device categories chosen under System.
+
+**Content**, only for TVs, smart home and cameras (selectable, never for “unknown”; phones and computers need the
+consent of the people using them):
+
+- passwords, device IDs, MAC address, location or Wi-Fi name sent unencrypted
+- wrong protocol on standard ports, e.g. no TLS on 443
+- malware patterns in clear text: crypto mining, worm commands, SOCKS proxy, IRC, Android remote debugging
+- software signature (JA4) of TLS connections, TLS version, for TLS 1.2 also the server certificate
+- software identifier and requested paths for HTTP, identifiers in them are replaced by *
+
+Analysis happens in memory; only the finding is stored, never passwords, parameters or payload. Encrypted content stays
+locked. A verdict is only given if the start of a connection was captured without gaps (`snaplen = 1600`).
+
+Not detected: brand-new C2 servers, malicious code behind large cloud services, attacks between devices in the home network.
+
+## Incidents
+
+Whatever stands out on a device in quick succession becomes an **incident**; the same rule on the same device joins the
+open incident. Only the first alert is mailed, later only a more severe one. The incident page (link in the mail) shows:
+
+- **Assessment** per rule: what it means, when it is usually harmless, what to do now, commands to copy
+- **Alerts** with every event: direction (sure or assumed), ports, protocol, volume, whether it was accepted
+- **Remote addresses**: reverse DNS name, network operator (ASN) and country, list, other devices with the same
+  remote address, links to AbuseIPDB, Shodan, VirusTotal, URLhaus, ThreatFox (opened by you only)
+- **Timeline**: all traffic of the device ten minutes before and after, hits marked
+- **Evidence**: for hits on threat lists, the packet headers of the connection as pcap for Wireshark, without content
+- **Rating** (open, harmless, confirmed) and a note
+
+Network operator and country come from the [iptoasn.com](https://iptoasn.com) database, downloaded daily with the
+lists (about 7 MB, `asn = false` turns it off).
+
+## Modules
+
+| Module | Task | Needed? |
+|---|---|---|
+| fritzbox | capture, device list, block whole devices | one data source is required |
+| interface | capture on the mirror port of a switch | alternative |
+| dns | own DNS server: see lookups, block domains per device, block lists | optional |
+| adguard | the same via an existing AdGuard Home | optional |
+| threats | load threat lists, active without an entry | optional |
+| mail | alerts and reports | optional |
+| webhook | alerts as JSON, e.g. for Home Assistant | optional |
+
+Blocking single domains needs `dns` or `adguard`. Own modules: derive from `cyberhomeguard.module.Module` and add
+them with `[module.name]` and `class = "package.file:Class"`.
+
+## What it cannot do
+
+- Read encrypted content. Visible there are target, volume, time and the software signature.
+- Name targets that hide their name (Encrypted Client Hello).
+- Block single IP addresses. That would need CyberHomeGuard as the gateway.
+- Judge traffic between devices in the home network.
+- Reliably recognise devices that change their MAC address.
+
+The capture uses a diagnostic function of the FRITZ!Box without an official interface. An update can change it.
+
+## Privacy
+
+Stored are device, target, volume, time, the findings above and packet headers as evidence, no payload. Still, the
+daily life of everyone in the household can be read from it. People living with you should know and agree; guests
+belong in the guest network. The web interface speaks HTTP and does not belong on the internet; from outside only via VPN.
+Monitoring other people's devices may be restricted by law where you live.
+
+## Development
+
+    python3 -m unittest          # tests, no network needed
+    python3 -m cyberhomeguard demo
+
+Translations are in `cyberhomeguard/i18n/{en,de,pl}.json`; all three must have the same keys and placeholders (the tests
+check this). Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: see [SECURITY.md](SECURITY.md).
+
+## License
+
+Copyright © 2026 Bartlomiej Wulff. Licensed under the [GNU General Public License v3.0](LICENSE).
+
+CyberHomeGuard is an independent project and not affiliated with AVM. FRITZ!Box is a trademark of AVM GmbH. The threat
+lists are provided by their maintainers under their own terms and are downloaded at runtime, not shipped with this project.

