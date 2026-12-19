@@ -34,7 +34,7 @@ Geräte mit „Nie sperren“ bleiben unangetastet. Mehr als fünf automatische 
    Anwendungen“ erlauben.
 2. Herunterladen und installieren:
 
-       git clone https://github.com/<owner>/cyberhomeguard.git
+       git clone https://github.com/bartlomiejwulff/cyberhomeguard.git
        cd cyberhomeguard && sudo ./install.sh
 
 3. Den angezeigten vier Schritten folgen. Später genügt `cyberhomeguard config`: bearbeiten, prüfen, neu starten.

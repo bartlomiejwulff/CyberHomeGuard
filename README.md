@@ -36,7 +36,7 @@ Devices marked “Never block” are never touched. There are never more than fi
    allow “Access for applications”.
 2. Download and install:
 
-       git clone https://github.com/<owner>/cyberhomeguard.git
+       git clone https://github.com/bartlomiejwulff/cyberhomeguard.git
        cd cyberhomeguard && sudo ./install.sh
 
 3. Follow the four steps shown. Later, `cyberhomeguard config` is enough: edit, check, restart.
