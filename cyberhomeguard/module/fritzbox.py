@@ -228,6 +228,7 @@ class FritzBox(Module):
         self.client = Client(cfg.get("host", "fritz.box"), cfg.get("user", ""), secret(cfg),
                              cfg.get("tr064_port", 49000))
         self.interface = cfg.get("interface", "1-lan")
+        self.fallback = cfg.get("fallback_interface", FALLBACK)  # "" = never fall back
         self.stream, self.capture_state, self.hosts_state = None, ref("fb.capture_off"), ref("fb.hosts_unread")
         self.running = False
         self.active = None
@@ -315,15 +316,15 @@ class FritzBox(Module):
                 stage, stopped_at = stage + 1, now
                 if self._unblock(stage):
                     continue
-            if self.interface != FALLBACK:
-                self.log.info("falling back to %s for 5 minutes", FALLBACK)
-                got, why = self._attempt(FALLBACK, limit=300)
+            if self.fallback and self.interface != self.fallback:
+                self.log.info("falling back to %s for 5 minutes", self.fallback)
+                got, other = self._attempt(self.fallback, limit=300)
                 if got and not self.stopping.is_set():
                     wait = 5
                     continue
-                self.log.warning("no capture on %s: %s", FALLBACK, _text(why))
+                self.log.warning("no capture on %s: %s", self.fallback, _text(other))
             wait = min(wait * 2, 60)
-            self._state(ref("fb.interrupted", why=why))
+            self._state(ref("fb.interrupted", why=why))  # the reason of the own interface, not of the fallback
             self.stopping.wait(wait)
         self.client.logout()
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+- New setting `fallback_interface` under `[module.fritzbox]`; `""` turns the fallback off (for boxes where 3-0 does not work).
+- The status now shows why the own interface failed, not why the fallback failed.
+
 ## 0.5.0
 - Renamed from Heimwaechter to **CyberHomeGuard**; first public release under GPL-3.0.
 - Code, configuration, database and API in English. `install.sh` takes over an existing Heimwaechter installation.

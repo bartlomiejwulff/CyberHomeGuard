@@ -952,6 +952,22 @@ class FritzBox(unittest.TestCase):
             self.assertEqual(self.srv.stops, stops)
             m.stop()
 
+    def test_fallback_can_be_turned_off(self):
+        self.srv.busy, self.srv.stops, self.srv.ifaces = "kopf", [], ["2-0", "3-0"]
+        cfg = copy.deepcopy(self.cfg)
+        cfg["fritzbox"]["fallback_interface"] = ""
+        m = make(cfg).modules[0]
+        tried = []
+        real = m._attempt
+        m._attempt = lambda iface, limit=None: tried.append(iface) or real(iface, limit)
+        m.stopping.wait = lambda s=None: time.sleep(.02)
+        threading.Thread(target=m._capture_loop, daemon=True).start()
+        wait(lambda: len(tried) >= 3)
+        m.stopping.set()
+        self.assertEqual(set(tried), {"2-0"})
+        self.assertEqual(m.capture_state["p"]["why"]["k"], "fb.why.aborts")
+        self.assertEqual(m.capture_state["p"]["why"]["p"]["iface"], "2-0")  # the own interface, not the fallback
+
     def test_diagnose(self):
         from cyberhomeguard import diagnose
         cfg = {"module": self.cfg}
