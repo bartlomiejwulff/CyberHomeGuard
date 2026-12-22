@@ -608,6 +608,7 @@ const views = {
           m.abilities.length ? h("div.small.muted", {}, T("ui.can", { list: m.abilities.join(", ") })) : null))) : h("p.empty", {}, T("ui.no_modules")),
           s.modules.some(m => m.name === "mail") && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))),
         await settingsCard(),
+        s.modules.some(m => m.name === "fritzfilter") && await fritzfilterCard(),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rules"))), s.mode === "monitor"
           ? h("p.small.muted", {}, T("ui.rules_monitor")) : null,
           h("ul.rows", {}, Object.entries(d.rules).map(([k, r]) => h("li.rule", {},
@@ -658,6 +659,17 @@ async function settingsCard() {
           fritzTestBox(c.fritztest, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) refresh(true); }),
           !(c.fritztest && c.fritztest.running) && h("div.acts", {}, h("button.btn", { onclick: startFritzTest }, T("ui.test_start")))));
     }));
+}
+
+async function fritzfilterCard() {
+  const d = await api("fritzfilter"), box = d.box || {};
+  const name = [box.model, box.fritzos && "FRITZ!OS " + box.fritzos].filter(Boolean).join(", ");
+  return h("section.card", {}, h("header", {}, h("h2", {}, T("ff.title")), h("span.small.muted", {}, T("ff.entries", { n: d.domains.length }))),
+    box.support && h("p.intro", { class: box.support === "yes" ? "intro ok" : "intro" }, T("ff.support_" + box.support, { box: name })),
+    h("ol", {}, h("li", {}, T("ff.step1")), h("li", {}, T("ff.step2"), h("div.bar", {}, h("code.brk.small", {}, d.url), copyBtn(d.url))), h("li", {}, T("ff.step3"))),
+    h("p.intro", { class: d.fetched ? "intro ok" : "intro" }, d.fetched ? T("ff.fetched", { when: when(d.fetched.time) }) : T("ff.not_fetched")),
+    h("p.small.muted", {}, T("ff.note")),
+    d.domains.length ? h("details", {}, h("summary.small", {}, T("ff.show_list")), h("pre.out", {}, d.domains.join("\n"))) : null);
 }
 
 /* ------------------------------------------------------------ shell */

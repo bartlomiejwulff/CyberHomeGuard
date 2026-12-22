@@ -24,6 +24,7 @@ BUILTIN = {
     "mail": "cyberhomeguard.module.mail:Mail",
     "threats": "cyberhomeguard.module.lists:Lists",
     "webhook": "cyberhomeguard.module.webhook:Webhook",
+    "fritzfilter": "cyberhomeguard.module.fritzfilter:FritzFilter",
 }
 
 

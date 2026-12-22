@@ -47,6 +47,9 @@ url = "http://192.168.178.53"
 user = ""
 password = ""
 
+[module.fritzfilter]        # FRITZ!OS 8.50+: blocks domains through the DNS filter of the box (for all devices)
+enabled = false            # the list is set up once in the box, see System > FRITZ!Box DNS filter
+
 [module.dns]               # own DNS server if you do not use AdGuard; can block domains per device
 enabled = false
 listen = ["0.0.0.0"]

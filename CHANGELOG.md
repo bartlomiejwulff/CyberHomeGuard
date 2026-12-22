@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+- New module `fritzfilter`: blocks domains through the DNS filter of the FRITZ!Box (FRITZ!OS 8.50 and newer). CyberHomeGuard offers the list of domains it blocks at its own address (with a secret token); the box fetches it as a filter list. The list only contains what was blocked in action mode, so it stays small. Blocks apply to all devices that use the box as DNS server.
+- System > FRITZ!Box DNS filter: checks model and FRITZ!OS of the box (yes / maybe / not yet), shows how to set up the list once and when the box fetched it last.
+
 ## 0.8.0
 - Setup in the browser: `install.sh` starts CyberHomeGuard and shows an address and a setup code. An assistant guides through password, FRITZ!Box (connection check and capture test) and mail; no SSH or config file needed. `cyberhomeguard setup-code` shows the code again.
 - Settings in the web interface (System > Settings): general, FRITZ!Box, mail, AdGuard Home, webhook, threat lists. Stored in the database, they take precedence over config.toml; passwords are never sent to the browser. Saving restarts the service for a moment.

@@ -12,13 +12,13 @@ import unittest
 import urllib.error
 import urllib.request
 
-from cyberhomeguard import config, names, packets as P, payload, probe, quic, sim
+from cyberhomeguard import config, i18n, names, packets as P, payload, probe, quic, sim
 from cyberhomeguard.app import App
 from cyberhomeguard.module import dns as dnsmod
 from cyberhomeguard.module.fritzbox import login_response
 from cyberhomeguard.behaviour import rhythm
 from cyberhomeguard.module import lists as listsmod
-from cyberhomeguard.policy import PolicyError
+from cyberhomeguard.policy import UI as UI_WHO, PolicyError
 from cyberhomeguard.app import render_ref
 from cyberhomeguard.i18n import label, render
 from cyberhomeguard.threats import parse
@@ -1479,6 +1479,77 @@ class Setup(unittest.TestCase):
         done = wait(lambda: (r := self.req("/api/config")[1]["fritztest"]) and not r["running"] and r)
         self.assertEqual((done["code"], done["interface"], done["acceleration"]), (0, "1-lan", False))
         self.assertEqual(self.restarts, [1])  # capture back on
+
+
+class FritzFilterList(unittest.TestCase):
+    """Blocking through the DNS filter of the FRITZ!Box: a list at our address that the box fetches."""
+    def setUp(self):
+        from cyberhomeguard.web import Server, hash_password
+        self.app = make({"fritzfilter": {"enabled": True}})
+        self.app.store.set("password", hash_password("richtig-lang"))
+        self.app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Samsung-TV"},
+                                        {"ip": "192.168.178.71", "mac": "02:00:00:00:01:47", "name": "ESP-Sensor"}])
+        sim.World(self.app.engine).talk(time.time(), 60, "netflix.com", 0, 0)
+        sim.World(self.app.engine).talk(time.time(), 71, "tuya.com", 0, 0)
+        self.app.engine.flush(time.time() + 10)
+        self.ff = self.app.policy.module("fritzfilter")
+        self.ff.ready = True
+        self.srv = Server(self.app)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.op = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def req(self, *a, **k):
+        return Web.req(self, *a, **k)
+
+    def get(self, path):
+        try:
+            with self.op.open(f"http://127.0.0.1:{self.srv.server_address[1]}{path}") as f:
+                return f.status, f.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+
+    def test_which_boxes_have_the_filter(self):
+        from cyberhomeguard.module.fritzfilter import fritzos, support
+        self.assertEqual(fritzos("164.08.20-12345"), (8, 20))
+        cases = [("FRITZ!Box 7530", "164.08.26", "no"), ("FRITZ!Box 7530 AX", "256.08.50", "yes"),
+                 ("FRITZ!Box 7530", "164.08.50", "maybe"), ("FRITZ!Box 7590 AX", "8.51", "yes"),
+                 ("FRITZ!Box 6690 Cable", "8.50", "yes"), ("FRITZ!Box 7690", "8.20", "no"), ("", "", "no")]
+        for model, version, want in cases:
+            self.assertEqual(support(model, version), want, (model, version))
+
+    def test_blocks_end_up_in_the_list_the_box_fetches(self):
+        p, devs = self.app.policy, {d["hostname"]: d["id"] for d in self.app.store.q("SELECT * FROM device")}
+        self.assertIs(p.blocker("x.de"), self.ff)
+        p.set_mode("action", UI_WHO)
+        p.block(devs["Samsung-TV"], "c2.demo-botnet.example", 60, UI_WHO)
+        p.block(devs["ESP-Sensor"], "c2.demo-botnet.example", 60, UI_WHO)
+        p.block(devs["ESP-Sensor"], "log.unknown-service.cn", 60, UI_WHO)
+        token = self.app.store.get("fritzfilter_token")
+        self.assertEqual(self.get(f"/blocklist/{token}.txt"),
+                         (200, "blocked.cyberhomeguard.invalid\nc2.demo-botnet.example\nlog.unknown-service.cn\n"))
+        self.assertEqual(self.app.store.get("fritzfilter_fetched")["ip"], "127.0.0.1")
+        self.assertEqual(self.get("/blocklist/falsch-falsch-falsch.txt")[0], 404)
+        tv = next(b["id"] for b in p.active() if b["device_id"] == devs["Samsung-TV"])
+        p.release(tv)  # the sensor still has it blocked
+        self.assertEqual(self.ff.domains(), ["c2.demo-botnet.example", "log.unknown-service.cn"])
+        p.set_mode("monitor", UI_WHO)  # releases everything
+        self.assertEqual(self.ff.domains(), [])
+
+    def test_guide_in_the_interface(self):
+        self.assertEqual(self.req("/api/fritzfilter")[0], 401)
+        self.req("/api/login", {"password": "richtig-lang"})
+        self.ff.box = {"model": "FRITZ!Box 7530", "version": "164.08.26", "support": "no"}
+        d = self.req("/api/fritzfilter")[1]
+        self.assertTrue(d["url"].endswith(f"/blocklist/{self.app.store.get('fritzfilter_token')}.txt"))
+        self.assertEqual((d["box"]["support"], d["box"]["fritzos"], d["fetched"]), ("no", "8.26", None))
+        self.get(f"/blocklist/{self.app.store.get('fritzfilter_token')}.txt")
+        self.assertEqual(self.req("/api/fritzfilter")[1]["box"]["support"], "yes")  # it fetches the list: it has it
+        for k in ("yes", "maybe", "no"):
+            self.assertIn(f"ff.support_{k}", i18n.catalog("pl"))
 
 
 class Others(unittest.TestCase):
