@@ -63,21 +63,19 @@ Jeśli masz już komputer z Linuksem, przejdź do następnej sekcji.
 
 ### Instalacja CyberHomeGuard
 
-1. W FRITZ!Box w System > Użytkownicy FRITZ!Box (niem. System > FRITZ!Box-Benutzer) utwórz osobnego użytkownika
-   z uprawnieniem „Ustawienia FRITZ!Box”, bez dostępu z internetu. W Sieć domowa > Sieć > Ustawienia sieci
-   (niem. Heimnetz > Netzwerk > Netzwerkeinstellungen) zezwól na „Dostęp dla aplikacji” („Zugriff für Anwendungen”).
-2. Pobierz i zainstaluj:
+1. Pobierz i zainstaluj:
 
        git clone https://github.com/bartlomiejwulff/cyberhomeguard.git
        cd cyberhomeguard && sudo ./install.sh
 
-3. Wykonaj cztery wyświetlone kroki. Później wystarczy `cyberhomeguard config`: edycja, sprawdzenie, restart.
-   `cyberhomeguard test-fritzbox` trwa około dwóch minut. Wynik nie zawiera nazw, celów ani danych logowania
-   i kończy się nazwą odpowiedniego interfejsu do przechwytywania. Dla porównania test przesyła około 175 MB
-   do i z speed.cloudflare.com.
+2. Na końcu `install.sh` pokazuje adres i kod konfiguracji. Otwórz adres w przeglądarce i wpisz kod.
+3. Asystent przeprowadzi cię przez resztę: hasło do interfejsu, FRITZ!Box (ze sprawdzeniem połączenia i testem
+   przechwytywania, około 3 minut) oraz e-mail. Wyjaśnia też, jak utworzyć użytkownika FRITZ!Box.
 
-Aby otrzymywać e-maile i raporty po polsku, ustaw `language = "pl"` w `[general]`; język interfejsu wybierasz
-w samym interfejsie.
+Wszystko można później zmienić w System > Ustawienia; zapisanie na chwilę restartuje CyberHomeGuard. Jeśli wolisz
+pliki: `cyberhomeguard config` edytuje `/etc/cyberhomeguard/config.toml`, sprawdza go i restartuje. Ustawienia
+z interfejsu mają pierwszeństwo przed plikiem. W wierszu poleceń `cyberhomeguard test-fritzbox` wykonuje ten sam test
+co asystent (najpierw zatrzymaj usługę); przesyła około 175 MB do i z speed.cloudflare.com.
 
 Aby zaktualizować, uruchom `install.sh` z nowej wersji. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
 interfejs z wymyślonymi danymi (hasło: demo). Bez instalacji: `python3 -m cyberhomeguard demo`.

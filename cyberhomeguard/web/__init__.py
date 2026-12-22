@@ -17,11 +17,12 @@ import urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .. import __version__, i18n, ipinfo, playbook
+from .. import __version__, config, i18n, ipinfo, playbook
 from ..names import CATEGORIES, base_domain
 from ..policy import UI, PolicyError
 from ..rules import DEFAULTS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR
 from ..store import day_start, local_day
+from .. import module
 
 log = logging.getLogger("web")
 HERE = os.path.dirname(__file__)
@@ -37,6 +38,18 @@ RATINGS = ("open", "harmless", "confirmed")
 def hash_password(pw, salt=None):
     salt = salt or secrets.token_bytes(16)
     return salt.hex() + "$" + hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1).hex()
+
+
+def setup_code(app):
+    """Code for the first setup in the browser, "1234-5678"; None once a password is set. Shown by install.sh,
+    `cyberhomeguard setup-code` and in the log, so only someone with access to this computer can set things up."""
+    if app.store.get("password"):
+        return None
+    code = app.store.get("setup_code")
+    if not code:
+        code = f"{secrets.randbelow(10 ** 8):08d}"
+        app.store.set("setup_code", code)
+    return f"{code[:4]}-{code[4:]}"
 
 
 def check_password(pw, stored):
@@ -135,6 +148,7 @@ class Api:
                 "coverage": next((m.coverage for m in self.app.modules if getattr(m, "coverage", None) is not None), None),
                 "coverage_why": self.coverage_why(),
                 "check": next((m.check for m in self.app.modules if getattr(m, "check", None)), None),
+                "setup": self.store.get("setup"),
                 "learning_days": self.learning_days(),
                 "open": self.store.one("SELECT count(*) n FROM alert WHERE state='open'")["n"],
                 "new": self.store.one("SELECT count(DISTINCT incident) n FROM alert WHERE state IN ('new','open')")["n"],
@@ -525,14 +539,141 @@ class Api:
         return {}
 
     def post_testmail(self, b):
-        mods = [m for m in self.app.modules if m.report]
-        if not mods:
-            raise ApiError("err.no_mail")
+        """Test mail, with the running mail module or with values from the form that are not saved yet."""
         lang = self.app.lang
+        if b.get("values"):
+            mc = self._section("module.mail", b["values"])
+            try:
+                mod = module.load("mail", mc, self.app)
+            except ValueError as e:
+                raise ApiError("err.mail_incomplete") from e
+        else:
+            mod = next((m for m in self.app.modules if m.report), None)
+            if not mod:
+                raise ApiError("err.no_mail")
         try:
-            mods[0].report(i18n.t(lang, "mail.test_subject"), i18n.t(lang, "mail.test_text") + "\n")
+            mod.report(i18n.t(lang, "mail.test_subject"), i18n.t(lang, "mail.test_text") + "\n")
         except Exception as e:
-            raise ApiError("err.send_failed", 502, error=str(e)) from e
+            raise ApiError("err.send_failed", 502, error=str(e)[:300]) from e
+        return {}
+
+    # ------------------------------------------------------------ settings from the web interface
+
+    def get_config(self, q):
+        cfg, sections = self.app.cfg, []
+        for sid, fields in config.EDITABLE:
+            out = []
+            for f in fields:
+                path, kind = f[0], f[1]
+                v = config.get_path(cfg, path)
+                if path.endswith(".enabled"):
+                    section = config.get_path(cfg, path.rsplit(".", 1)[0])
+                    v = section is not None and section.get("enabled", True)
+                elif v is None:
+                    v = config.FIELD_DEFAULTS.get(path, False if kind == "bool" else "")
+                item = {"path": path, "type": kind}
+                if kind == "secret":
+                    item.update(value="", set=bool(v) or bool(config.get_path(cfg, path + "_file")))
+                else:
+                    item["value"] = ", ".join(v) if isinstance(v, list) else v
+                if kind == "choice":
+                    item["options"] = list(f[2])
+                if kind == "int":
+                    item["min"], item["max"] = f[2]
+                out.append(item)
+            sections.append({"id": sid, "fields": out})
+        return {"sections": sections, "fritztest": self.fritztest_state()}
+
+    def post_config(self, b):
+        values = b.get("values")
+        if not isinstance(values, dict) or not values:
+            raise ApiError("err.invalid_value")
+        overlay = dict(self.store.get("config", {}))
+        for path, v in values.items():
+            try:
+                v = config.check_value(path, v)
+            except config.ConfigError as e:
+                raise ApiError("err.invalid_value") from e
+            if config.FIELDS[path][1] == "secret" and v == "":
+                continue  # empty password field: keep the old one
+            overlay[path] = v
+        self.store.set("config", overlay)
+        self.app.cfg = config.apply_overlay(self.app.file_cfg, overlay)  # in force for good after the restart
+        self.app.restart()
+        return {"restart": True}
+
+    def _section(self, prefix, values):
+        """Settings of a section as saved, with the not yet saved values of a form on top."""
+        mc = dict(config.get_path(self.app.cfg, prefix) or {})
+        for path, v in (values or {}).items():
+            if not path.startswith(prefix + "."):
+                continue
+            try:
+                v = config.check_value(path, v)
+            except config.ConfigError as e:
+                raise ApiError("err.invalid_value") from e
+            key = path[len(prefix) + 1:]
+            if config.FIELDS[path][1] == "secret":
+                if v == "":
+                    continue
+                mc.pop(key + "_file", None)
+            mc[key] = v
+        mc["enabled"] = True
+        return mc
+
+    def post_fritzcheck(self, b):
+        """Can CyberHomeGuard log in to the FRITZ!Box with these details? Quick, without a capture."""
+        from ..module import secret
+        from ..module.fritzbox import INFO, Client
+        mc = self._section("module.fritzbox", b.get("values"))
+        c = Client(mc.get("host") or "fritz.box", mc.get("user", ""), secret(mc), mc.get("tr064_port", 49000))
+        try:
+            info = c.call(INFO, "GetInfo")
+            devices = len(c.hosts())
+        except Exception as e:
+            raise ApiError("err.fritz_failed", 502, error=str(e)[:300]) from e
+        return {"model": info.get("NewModelName", ""), "version": info.get("NewSoftwareVersion", ""), "devices": devices}
+
+    def fritztest_state(self):
+        job = getattr(self.app, "fritztest", None)
+        if job and job.get("running"):
+            return {"running": True, "lines": list(job["lines"]), "started": job["started"]}
+        return self.store.get("fritztest")
+
+    def post_fritztest(self, b):
+        """The same test as `cyberhomeguard test-fritzbox`, started from the web interface (about 3 minutes).
+        The own capture is stopped for it; afterwards the service starts anew."""
+        job = getattr(self.app, "fritztest", None)
+        if job and job.get("running"):
+            return self.fritztest_state()
+        if not config.get_path(self.app.cfg, "module.fritzbox"):
+            raise ApiError("err.no_fritzbox")
+        job = self.app.fritztest = {"running": True, "lines": [], "started": time.time()}
+        threading.Thread(target=self._fritztest, args=(job,), name="fritztest", daemon=True).start()
+        return self.fritztest_state()
+
+    def _fritztest(self, job):
+        from .. import probe
+        app = self.app
+        for m in app.modules:
+            if m.name == "fritzbox":
+                m.stop()
+        time.sleep(getattr(app, "fritztest_pause", 4))  # let the box free the interface
+        try:
+            code = (getattr(app, "fritztest_run", None) or probe.run)(app.cfg, out=lambda t: job["lines"].extend(str(t).split("\n")))
+        except Exception as e:
+            job["lines"].append(f"ERROR: {e}")
+            code = 1
+        text = "\n".join(job["lines"])
+        iface = re.search(r'Recommendation: interface = "([^"]+)"', text)
+        result = {"running": False, "done": time.time(), "started": job["started"], "code": code, "lines": job["lines"],
+                  "interface": iface[1] if iface else None, "acceleration": "packet acceleration inactive" in text}
+        self.store.set("fritztest", result)
+        job.update(result)
+        app.restart()  # capture back on
+
+    def post_setupdone(self, b):
+        self.store.set("setup", "done")
         return {}
 
 
@@ -615,6 +756,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(400, "err.invalid_request")
         if self.path == "/api/login":
             return self.login(body)
+        if self.path == "/api/setup":
+            return self.first_setup(body)
         if self.path == "/api/logout":
             c = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
             if c:
@@ -646,18 +789,51 @@ class Handler(BaseHTTPRequestHandler):
         except BrokenPipeError:
             pass
 
-    def login(self, body):
-        stored, srv = self.server.password(), self.server
-        if not stored:
-            return self.error(409, "err.no_password")
-        ip = self.client_address[0]
+    def too_many(self):
+        srv, ip = self.server, self.client_address[0]
         with srv.lock:
             tries = [t for t in srv.tries.get(ip, []) if time.time() - t < 300]
             if len(tries) >= 5:
-                return self.error(429, "err.too_many_tries")
+                return True
             srv.tries[ip] = tries + [time.time()]
+        return False
+
+    def first_setup(self, body):
+        """First setup in the browser: setup code from the installation, then the own password."""
+        srv = self.server
+        if srv.password():
+            return self.error(409, "err.already_set_up")
+        if self.too_many():
+            return self.error(429, "err.too_many_tries")
+        code, given = srv.store.get("setup_code"), re.sub(r"\D", "", str(body.get("code", "")))[:20]
+        if not code or not hmac.compare_digest(given.encode(), code.encode()):
+            return self.error(403, "err.wrong_code")
+        pw = str(body.get("password", ""))
+        if not 10 <= len(pw) <= 500:
+            return self.error(400, "err.password_short")
+        app = srv.api.app
+        if body.get("language") in config.LANGUAGES:
+            overlay = dict(srv.store.get("config", {}), **{"general.language": body["language"]})
+            srv.store.set("config", overlay)
+            app.lang = app.cfg["general"]["language"] = body["language"]
+        srv.store.set("password", hash_password(pw))
+        srv.store.set("setup", "running")
+        srv.store.set("setup_code", None)
+        log.info("set up in the browser")
+        self.start_session()
+
+    def login(self, body):
+        stored = self.server.password()
+        if not stored:
+            return self.error(409, "err.no_password")
+        if self.too_many():
+            return self.error(429, "err.too_many_tries")
         if not check_password(str(body.get("password", ""))[:500], stored):
             return self.error(403, "err.wrong_password")
+        self.start_session()
+
+    def start_session(self):
+        srv, ip = self.server, self.client_address[0]
         token = secrets.token_urlsafe(32)
         with srv.lock:
             srv.tries.pop(ip, None)
@@ -676,6 +852,8 @@ class Server(ThreadingHTTPServer):
         super().__init__((w["listen"], w["port"]), Handler)
         self.api, self.store, self.lock, self.tries = Api(app), app.store, threading.Lock(), {}
         self.sessions = {k: v for k, v in self.store.get("sessions", {}).items() if v > time.time()}
+        if code := setup_code(app):
+            log.info("not set up yet: open the web interface and enter the setup code %s", code)
 
     def password(self):
         return self.store.get("password")

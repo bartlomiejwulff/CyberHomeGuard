@@ -18,6 +18,70 @@ class ConfigError(Exception):
     pass
 
 
+# What the web interface may change. Stored in the database as {path: value}; it overrides config.toml.
+# Types: text, int (min, max), bool, choice (options), secret (never sent to the browser; empty = unchanged).
+EDITABLE = [
+    ("general", [("general.language", "choice", LANGUAGES), ("general.report", "choice", REPORTS),
+                 ("web.address", "text")]),
+    ("fritzbox", [("module.fritzbox.host", "text"), ("module.fritzbox.user", "text"),
+                  ("module.fritzbox.password", "secret"), ("module.fritzbox.interface", "text"),
+                  ("module.fritzbox.snaplen", "int", (128, 65535)), ("module.fritzbox.self_check", "bool")]),
+    ("mail", [("module.mail.enabled", "bool"), ("module.mail.server", "text"), ("module.mail.port", "int", (1, 65535)),
+              ("module.mail.encryption", "choice", ("starttls", "ssl", "none")), ("module.mail.user", "text"),
+              ("module.mail.password", "secret"), ("module.mail.from", "text"), ("module.mail.to", "text")]),
+    ("adguard", [("module.adguard.enabled", "bool"), ("module.adguard.url", "text"), ("module.adguard.user", "text"),
+                 ("module.adguard.password", "secret")]),
+    ("webhook", [("module.webhook.enabled", "bool"), ("module.webhook.url", "text")]),
+    ("threats", [("module.threats.threatfox_key", "secret"), ("module.threats.asn", "bool")]),
+]
+FIELDS = {f[0]: f for _, fields in EDITABLE for f in fields}
+FIELD_DEFAULTS = {"module.fritzbox.host": "192.168.178.1", "module.fritzbox.interface": "1-lan",
+                  "module.fritzbox.snaplen": 1600, "module.fritzbox.self_check": True, "module.mail.port": 587,
+                  "module.mail.encryption": "starttls", "module.threats.asn": True}
+
+
+def get_path(cfg, path, default=None):
+    node = cfg
+    for part in path.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return default
+        node = node[part]
+    return node
+
+
+def check_value(path, value):
+    """The value in its proper type; ConfigError for anything else."""
+    f = FIELDS.get(path)
+    if not f:
+        raise ConfigError(f"not editable: {path}")
+    kind = f[1]
+    if kind == "bool" and isinstance(value, bool):
+        return value
+    if kind == "int" and isinstance(value, int) and not isinstance(value, bool) and f[2][0] <= value <= f[2][1]:
+        return value
+    if kind == "choice" and value in f[2]:
+        return value
+    if kind in ("text", "secret") and isinstance(value, str) and len(value) <= 500 and not any(c in value for c in "\r\n\0"):
+        return value.strip() if kind == "text" else value
+    raise ConfigError(f"invalid value for {path}")
+
+
+def apply_overlay(cfg, overlay):
+    """config.toml with the settings from the web interface on top."""
+    cfg = copy.deepcopy(cfg)
+    for path, value in overlay.items():
+        if path not in FIELDS:
+            continue
+        *parents, key = path.split(".")
+        node = cfg
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[key] = value
+        if FIELDS[path][1] == "secret":
+            node.pop(key + "_file", None)  # set in the interface: the file no longer counts
+    return cfg
+
+
 def load(path):
     cfg = copy.deepcopy(DEFAULTS)
     try:

@@ -21,6 +21,7 @@ COMMANDS = {
     "config": "edit the configuration, check it and restart (installed command only)",
     "migrate": "take over an installation of Heimwaechter (configuration, database, data)",
     "demo": "web interface with made-up data",
+    "setup-code": "show the code for the first setup in the browser",
 }
 
 
@@ -78,6 +79,7 @@ def main():
         cfg["web"].update(port=a.port or 8090, listen="127.0.0.1" if a.port is None else "0.0.0.0")
         cfg["module"] = {"simulation": {"class": "cyberhomeguard.sim:DemoModule"}}
         app = App(cfg)
+        app.restart_hook = lambda: None  # the demo keeps running as it is
         sim.backfill(app)
         app.store.set("password", hash_password("demo"))
         print(f"Demo with made-up data: http://localhost:{cfg['web']['port']}  password: demo")
@@ -106,6 +108,11 @@ def main():
         return 2
     if a.command == "password":
         return set_password(app.store)
+    if a.command == "setup-code":
+        from .web import setup_code
+        code = setup_code(app)
+        print(code or "Already set up. A new password: cyberhomeguard password")
+        return 0
     if a.command == "check":
         print("Configuration OK. Modules:", ", ".join(m.title for m in app.modules) or "none")
         return 0

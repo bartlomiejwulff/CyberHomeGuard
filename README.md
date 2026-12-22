@@ -60,21 +60,19 @@ If you already have a Linux computer, skip to the next section.
 
 ### Installing CyberHomeGuard
 
-1. In the FRITZ!Box under System > FRITZ!Box Users, create a separate user with the permission
-   “FRITZ!Box Settings”, without access from the internet. Under Home Network > Network > Network Settings,
-   allow “Access for applications”.
-2. Download and install:
+1. Download and install:
 
        git clone https://github.com/bartlomiejwulff/cyberhomeguard.git
        cd cyberhomeguard && sudo ./install.sh
 
-3. Follow the four steps shown. Later, `cyberhomeguard config` is enough: edit, check, restart.
-   `cyberhomeguard test-fritzbox` takes about two minutes, its output contains no names, targets or credentials
-   and ends with the matching capture interface. As a cross-check the test transfers about 175 MB to and from
-   speed.cloudflare.com.
+2. At the end, `install.sh` shows an address and a setup code. Open the address in your browser and enter the code.
+3. An assistant guides you through the rest: a password for the interface, the FRITZ!Box (with a check of the
+   connection and a test of the capture, about 3 minutes) and mail. It also explains how to create the FRITZ!Box user.
 
-For mails and reports in German or Polish, set `language = "de"` or `"pl"` under `[general]`; the language of the web
-interface is chosen in the interface itself.
+Everything can be changed later under System > Settings; saving restarts CyberHomeGuard for a moment. If you prefer
+files: `cyberhomeguard config` edits `/etc/cyberhomeguard/config.toml`, checks it and restarts. What was set in the web
+interface takes precedence over the file. On the command line, `cyberhomeguard test-fritzbox` runs the same test as
+the assistant (stop the service first); it transfers about 175 MB to and from speed.cloudflare.com.
 
 To update, run `install.sh` of the new version. To look first: `cyberhomeguard demo --port 8091` shows the interface
 with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+- Setup in the browser: `install.sh` starts CyberHomeGuard and shows an address and a setup code. An assistant guides through password, FRITZ!Box (connection check and capture test) and mail; no SSH or config file needed. `cyberhomeguard setup-code` shows the code again.
+- Settings in the web interface (System > Settings): general, FRITZ!Box, mail, AdGuard Home, webhook, threat lists. Stored in the database, they take precedence over config.toml; passwords are never sent to the browser. Saving restarts the service for a moment.
+- FRITZ!Box test (`test-fritzbox`) can be started from the web interface; the recommended interface can be taken over with one click.
+- Test mail with values that are not saved yet.
+
 ## 0.7.1
 - Fix: the self check reported packet acceleration although it was off. A fast test download is more than small boxes can copy into the capture, so part of it went missing. The download is now slowed down and goes over IPv4, and "packet acceleration" is only reported if the capture saw the start of the connection and then nothing more. Packets missing all along mean the box cannot keep up (hint on `snaplen`).
 

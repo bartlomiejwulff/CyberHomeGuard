@@ -2,10 +2,11 @@
 import json
 import logging
 import os
+import sys
 import threading
 import time
 
-from . import module, playbook
+from . import config, module, playbook
 from .engine import Engine
 from .i18n import human_bytes, render, t
 from .policy import SYSTEM, Policy
@@ -19,9 +20,13 @@ log = logging.getLogger("cyberhomeguard")
 
 class App:
     def __init__(self, cfg, db=None):
-        g = cfg["general"]
-        self.cfg, self.data_dir, self.lang = cfg, g["data_dir"], g.get("language", "en")
+        self.data_dir = cfg["general"]["data_dir"]
         self.store = Store(db or f"{self.data_dir}/cyberhomeguard.db")
+        self.file_cfg = cfg  # as in config.toml; the web interface can override parts of it
+        cfg = config.apply_overlay(cfg, self.store.get("config", {}))
+        g = cfg["general"]
+        self.cfg, self.lang = cfg, g.get("language", "en")
+        self.restart_hook = None  # tests and the demo replace the restart
         self.nets = LocalNets(cfg["network"]["local_nets"])
         self.policy, self.threats = Policy(self.store), Threats(self.store)
         self.asn = None
@@ -110,6 +115,21 @@ class App:
                     log.exception("error in %s", name)
                     self.stopping.wait(1)
         threading.Thread(target=loop, name=name, daemon=True).start()
+
+    def restart(self, delay=1.5):
+        """Starts the service anew, e.g. after settings were changed in the web interface. Same process (systemd
+        keeps watching it), all modules are built again from the configuration."""
+        if self.restart_hook:
+            return self.restart_hook()
+
+        def go():
+            time.sleep(delay)
+            log.info("restarting")
+            try:
+                self.stop()
+            finally:
+                os.execv(sys.executable, [sys.executable, "-m", "cyberhomeguard", *sys.argv[1:]])
+        threading.Thread(target=go, name="restart", daemon=True).start()
 
     def stop(self):
         self.stopping.set()

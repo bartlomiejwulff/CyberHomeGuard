@@ -306,8 +306,75 @@ function delta(now, old) {
   const p = Math.round(100 * (now - old) / old);
   return T(S.range === "today" ? "ui.vs_yesterday" : "ui.vs_before", { p: `${p > 0 ? "+" : p < 0 ? "−" : "±"}${nf(Math.abs(p), 0)}` });
 }
+/* ------------------------------------------------------------ settings */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const OPT = { en: "English", de: "Deutsch", pl: "Polski", starttls: "STARTTLS", ssl: "SSL/TLS" };
+const HINT = { "module.fritzbox.host": "192.168.178.1", "module.mail.server": "mail.example.org", "module.mail.from": "cyberhomeguard@example.org",
+  "module.mail.to": "you@example.org", "module.adguard.url": "http://192.168.178.53", "web.address": location.origin };
+function cfgFields(section, only) {
+  const inputs = {};
+  const rows = section.fields.filter(f => !only || only.includes(f.path)).map(f => {
+    let el;
+    if (f.type === "bool") el = h("input", { type: "checkbox", checked: !!f.value });
+    else if (f.type === "choice") el = h("select", {}, f.options.map(o => h("option", { value: o, selected: o === f.value }, OPT[o] || T("cfg.opt." + o))));
+    else if (f.type === "int") el = h("input", { type: "number", min: f.min, max: f.max, value: f.value });
+    else el = h("input", { type: f.type === "secret" ? "password" : "text", value: f.value, autocomplete: f.type === "secret" ? "new-password" : "off",
+      spellcheck: "false", placeholder: f.type === "secret" ? (f.set ? T("ui.unchanged") : "") : HINT[f.path] || "" });
+    inputs[f.path] = [f, el];
+    const name = T("cfg." + f.path), help = CAT["cfg." + f.path + ".help"];
+    return f.type === "bool" ? h("label.check", {}, el, h("span", {}, name, help ? [h("br"), h("span.small.muted", {}, help)] : null))
+      : h("label.field", {}, h("span", {}, name), el, help ? h("small.help", {}, help) : null);
+  });
+  const values = () => Object.fromEntries(Object.entries(inputs).map(([p, [f, el]]) =>
+    [p, f.type === "bool" ? el.checked : f.type === "int" ? Number(el.value) : el.value]));
+  return { rows, values };
+}
+async function waitRestart() {
+  toast(T("ui.restarting"));
+  await sleep(2500);
+  for (let i = 0; i < 90; i++) {
+    try { if ((await fetch("/health", { cache: "no-store" })).ok) return; } catch {}
+    await sleep(1000);
+  }
+}
+async function saveConfig(values) {
+  try { await api("config", { values }); } catch (e) { if (e.message !== "logged-out") toast(e.message); return false; }
+  await waitRestart();
+  toast(T("ui.saved_restarted"));
+  return true;
+}
+function resultLine(el, fn) {  // runs fn, shows its text or the error in el
+  return async () => {
+    el.className = "small muted"; el.textContent = T("ui.checking");
+    try { el.textContent = await fn(); el.className = "small ok"; } catch (e) { el.textContent = e.message; el.className = "err"; }
+  };
+}
+const fritzCheck = values => async () => {
+  const r = await api("fritzcheck", { values });
+  return T("ui.fritz_ok", { model: r.model, version: r.version, n: r.devices });
+};
+const mailTest = values => async () => { await api("testmail", { values }); return T("ui.test_sent"); };
+function fritzTestBox(t, onUse) {
+  if (t && t.running) {
+    setTimeout(() => S.tab === "setup" || S.tab === "system" ? refresh(true) : null, 3000);
+    return h("div", {}, h("p", {}, T("ui.test_running")), h("pre.out", {}, t.lines.slice(-12).join("\n")));
+  }
+  if (!t) return null;
+  const good = t.code === 0, kids = [];
+  kids.push(h("p", { class: good ? "ok" : "err" }, good ? T("ui.test_good") : t.acceleration ? T("fb.accel_on") : T("ui.test_bad")));
+  if (t.interface) kids.push(h("p", {}, T("ui.test_interface", { iface: t.interface }), " ",
+    onUse && h("button.btn", { onclick: () => onUse(t.interface) }, T("ui.use_it"))));
+  kids.push(h("details", {}, h("summary.small", {}, T("ui.test_details", { when: when(t.done) })), h("pre.out", {}, t.lines.join("\n"))));
+  return h("div", {}, kids);
+}
+async function startFritzTest() {
+  try { await api("fritztest", {}); } catch (e) { return toast(e.message); }
+  refresh(true);
+}
+
 const views = {
   async overview() {
+    if (S.status.setup === "running" && !S.setupShown) { S.setupShown = true; S.tab = "setup"; return views.setup(); }
     const d = await api("overview?range=" + S.range), s = S.status;
     const source = s.modules.some(m => m.name !== "mail" && m.name !== "webhook");
     const stale = s.capture && Date.now() / 1000 - s.last_packet > 120 && Date.now() / 1000 - s.since > 60;
@@ -318,6 +385,7 @@ const views = {
         h("button.linkbtn", { onclick: () => go("system") }, T("ui.check_modules"))),
       s.check === "on" ? h("div.notice", {}, T("fb.accel_on"))
         : s.check !== "ok" && s.coverage !== null && s.coverage < 60 && h("div.notice", {}, T("ui.low_coverage", { n: s.coverage }) + " " + s.coverage_why),
+      s.setup === "running" && h("div.notice.calm", {}, T("ui.setup_unfinished"), " ", h("button.linkbtn", { onclick: () => go("setup") }, T("ui.setup_continue"))),
       s.learning_days > 0 && h("div.notice.calm", {}, T("ui.learning_phase", { n: s.learning_days })),
       source && !s.modules.some(m => m.name === "mail" || m.name === "webhook") && h("div.notice.calm", {}, T("ui.no_mail")),
       s.lag > 30 && h("div.notice", {}, T("ui.lagging", { n: nf(s.lag, 0) })),
@@ -495,6 +563,39 @@ const views = {
           h("li", {}, h("span.brk", {}, p.text), h("div.small.muted", {}, `${p.who} · ${when(p.ts)}`))))) : null)];
   },
 
+  async setup() {
+    const c = await api("config"), sec = id => c.sections.find(x => x.id === id);
+    const STEPS = ["fritzbox", "test", "mail", "done"];
+    const step = STEPS.includes(S.step) ? S.step : "fritzbox";
+    const to = k => { S.step = k; try { sessionStorage.setItem("chg.step", k); } catch {} scrollTo(0, 0); refresh(true); };
+    const head = h("ol.steps", {}, STEPS.map(k => h("li", { class: k === step ? "on" : null }, T(`ui.step_${k}`))));
+    const out = h("p.small.muted", { role: "status" });
+    let body;
+    if (step === "fritzbox") {
+      const f = cfgFields(sec("fritzbox"), ["module.fritzbox.host", "module.fritzbox.user", "module.fritzbox.password"]);
+      body = [h("p.intro", {}, T("ui.setup_fritz_text")), h("ol.small", {}, h("li", {}, T("ui.setup_fritz_1")), h("li", {}, T("ui.setup_fritz_2"))),
+        f.rows, out, h("div.acts", {}, h("button.btn", { onclick: resultLine(out, () => fritzCheck(f.values())()) }, T("ui.check_connection")),
+          h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) to("test"); } }, T("ui.save_next")))];
+    } else if (step === "test") {
+      const t = c.fritztest;
+      body = [h("p.intro", {}, T("ui.setup_test_text")), fritzTestBox(t, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) to("mail"); }),
+        h("div.acts", {}, !(t && t.running) && h("button.btn" + (t ? "" : ".main"), { onclick: startFritzTest }, t ? T("ui.test_again") : T("ui.test_start")),
+          h("button.btn", { onclick: () => to("mail") }, t && !t.running ? T("ui.next") : T("ui.skip")))];
+    } else if (step === "mail") {
+      const f = cfgFields(sec("mail"), ["module.mail.server", "module.mail.port", "module.mail.encryption", "module.mail.user",
+        "module.mail.password", "module.mail.from", "module.mail.to"]);
+      const vals = () => ({ ...f.values(), "module.mail.enabled": true });
+      body = [h("p.intro", {}, T("ui.setup_mail_text")), f.rows, out,
+        h("div.acts", {}, h("button.btn", { onclick: resultLine(out, () => mailTest(vals())()) }, T("ui.send_test")),
+          h("button.btn.main", { onclick: async () => { if (await saveConfig(vals())) to("done"); } }, T("ui.save_next")),
+          h("button.btn", { onclick: () => to("done") }, T("ui.skip")))];
+    } else {
+      body = [h("p.intro", {}, T("ui.setup_done_text", { n: 14 })),
+        h("div.acts", {}, h("button.btn.main", { onclick: async () => { await api("setupdone", {}).catch(() => {}); S.step = null; go("overview"); } }, T("ui.to_overview")))];
+    }
+    return [h("div.top", {}, h("h1", {}, T("ui.setup"))), head, h("section.card", {}, h("header", {}, h("h2", {}, T(`ui.step_${step}`))), body)];
+  },
+
   async system() {
     const d = await api("settings"), s = S.status, save = b => act("settings", b, T("ui.saved"));
     const num = (k, t) => h("label.field", {}, h("span", {}, t), h("input", { type: "number", min: 1, max: 100000, value: d.values[k],
@@ -506,6 +607,7 @@ const views = {
           h("strong", {}, m.title), " ", h("span.tag", {}, m.ok ? T("ui.running") : T("ui.faulty")), h("div.brk", {}, m.status),
           m.abilities.length ? h("div.small.muted", {}, T("ui.can", { list: m.abilities.join(", ") })) : null))) : h("p.empty", {}, T("ui.no_modules")),
           s.modules.some(m => m.name === "mail") && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))),
+        await settingsCard(),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rules"))), s.mode === "monitor"
           ? h("p.small.muted", {}, T("ui.rules_monitor")) : null,
           h("ul.rows", {}, Object.entries(d.rules).map(([k, r]) => h("li.rule", {},
@@ -539,6 +641,25 @@ const views = {
   },
 };
 
+async function settingsCard() {
+  const c = await api("config");
+  return h("section.card", {}, h("header", {}, h("h2", {}, T("ui.settings"))), h("p.small.muted", {}, T("ui.settings_text")),
+    c.sections.map(sec => {
+      const f = cfgFields(sec), out = h("p.small.muted", { role: "status" }), extra = [];
+      if (sec.id === "fritzbox") {
+        extra.push(h("button.btn", { onclick: resultLine(out, () => fritzCheck(f.values())()) }, T("ui.check_connection")));
+      }
+      if (sec.id === "mail") extra.push(h("button.btn", { onclick: resultLine(out, () => mailTest(f.values())()) }, T("ui.send_test")));
+      return h("details.cfg", { open: sec.id === "fritzbox" && c.fritztest && c.fritztest.running ? true : null },
+        h("summary", {}, T("cfg.section." + sec.id)),
+        f.rows, out,
+        h("div.acts", {}, h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) refresh(true); } }, T("ui.save")), extra),
+        sec.id === "fritzbox" && h("div.gap", {}, h("p.small.muted", {}, T("ui.test_text")),
+          fritzTestBox(c.fritztest, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) refresh(true); }),
+          !(c.fritztest && c.fritztest.running) && h("div.acts", {}, h("button.btn", { onclick: startFritzTest }, T("ui.test_start")))));
+    }));
+}
+
 /* ------------------------------------------------------------ shell */
 const TABS = [["overview", "ui.overview", "M4 12 12 5l8 7M6 10.5V19h12v-8.5"], ["devices", "ui.devices", "M3 5h13v10H3zM7 19h5M19 9h2v10h-5v-2"],
   ["alerts", "ui.alerts", "M12 4a5 5 0 0 1 5 5c0 5 2 6 2 7H5c0-1 2-2 2-7a5 5 0 0 1 5-5zM10 19.5a2 2 0 0 0 4 0"],
@@ -550,6 +671,7 @@ function fromHash() {
   const hash = location.hash.slice(1), m = hash.match(/^device-(\d+)$/), v = hash.match(/^(?:incident|vorfall)-(\d+)$/);
   if (v) { S.tab = "incident"; S.incident = Number(v[1]); }
   else if (m) { S.tab = "device"; S.device = Number(m[1]); } else S.tab = views[hash] && hash !== "device" && hash !== "incident" ? hash : "overview";
+  if (S.tab === "setup") { S.setupShown = true; try { S.step = sessionStorage.getItem("chg.step"); } catch {} }
 }
 addEventListener("popstate", () => { fromHash(); refresh(true); });
 async function logout() { try { await api("logout", {}); } catch {} login(true); }
@@ -565,7 +687,7 @@ function shell() {
 let run = 0;
 async function refresh(force) {
   const busy = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) || document.querySelector("details[open]");
-  if (!force && (busy || $("#dlg").open || document.hidden || !S.status)) return;
+  if (!force && (busy || $("#dlg").open || document.hidden || !S.status || S.tab === "setup")) return;
   const my = ++run;
   try {
     S.status = await api("status");
@@ -585,12 +707,27 @@ function login(ready) {
   if (ready !== undefined) configured = ready;
   const pw = h("input", { type: "password", autocomplete: "current-password", required: true }), err = h("p.err", { role: "alert" });
   $("#root").replaceChildren(h("div.login", {}, h("img", { src: "/icon.svg", alt: "" }), h("h1", {}, "CyberHomeGuard"),
-    configured === false ? h("p", {}, T("ui.no_password_1"), h("code", {}, "cyberhomeguard password"), T("ui.no_password_2"))
+    configured === false ? setupForm()
       : h("form", { onsubmit: async e => { e.preventDefault(); err.textContent = "";
           try { await api("login", { password: pw.value }); refresh(true); } catch (x) { err.textContent = x.message; pw.select(); } } },
         h("label.field", {}, h("span", {}, T("ui.password")), pw), err, h("button.btn.main", { type: "submit" }, T("ui.login"))),
     h("div.gap", {}, langPicker())));
   if (configured !== false) pw.focus();
+}
+function setupForm() {
+  const input = (type, extra) => h("input", { type, required: true, ...extra });
+  const code = input("text", { inputmode: "numeric", autocomplete: "one-time-code", placeholder: "1234-5678" });
+  const pw = input("password", { autocomplete: "new-password", minlength: 10 }), pw2 = input("password", { autocomplete: "new-password" });
+  const err = h("p.err", { role: "alert" });
+  return h("form", { onsubmit: async e => { e.preventDefault(); err.textContent = "";
+      if (pw.value !== pw2.value) { err.textContent = T("ui.passwords_differ"); return; }
+      try { await api("setup", { code: code.value, password: pw.value, language: LANG }); S.tab = "setup"; S.step = "fritzbox"; S.setupShown = true; refresh(true); }
+      catch (x) { err.textContent = x.message; } } },
+    h("p.intro", {}, T("ui.setup_intro")),
+    h("label.field", {}, h("span", {}, T("ui.setup_code")), code, h("small.help", {}, T("ui.setup_code_help"))),
+    h("label.field", {}, h("span", {}, T("ui.new_password")), pw, h("small.help", {}, T("ui.password_rule"))),
+    h("label.field", {}, h("span", {}, T("ui.password_again")), pw2),
+    err, h("button.btn.main", { type: "submit" }, T("ui.setup_start")));
 }
 (async () => {
   await loadLang(savedLang() || (navigator.language || "en").slice(0, 2));
