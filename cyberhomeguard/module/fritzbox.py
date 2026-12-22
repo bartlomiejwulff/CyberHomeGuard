@@ -1,8 +1,10 @@
 """FRITZ!Box: live capture, device list and internet block per device. Only built-in means, no modification."""
 import hashlib
+import http.client
 import json
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -18,6 +20,9 @@ HOSTS = "urn:dslforum-org:service:Hosts:1"
 FILTER = "urn:dslforum-org:service:X_AVM-DE_HostFilter:1"
 WAN = "urn:dslforum-org:service:WANCommonInterfaceConfig:1"
 INFO = "urn:dslforum-org:service:DeviceInfo:1"
+CHECK_HOST, CHECK_BYTES = "speed.cloudflare.com", 10_000_000  # self check of the capture
+CHECK_AFTER_START, CHECK_AFTER_RESTART, CHECK_EVERY = 120, 300, 6 * 3600
+ACCEL_BELOW, COMPLETE_FROM = 50, 85  # percent of the test download that must show up in the capture
 
 
 FALLBACK = "3-0"  # shows smaller volumes in tests, but the same devices and targets
@@ -208,6 +213,10 @@ class Client:
         return [{"ip": i.findtext("IPAddress"), "mac": i.findtext("MACAddress"),
                  "name": i.findtext("X_AVM-DE_FriendlyName") or i.findtext("HostName")} for i in root.iter("Item")]
 
+    def uptime(self):
+        """Seconds since the box was started."""
+        return int(self.call(INFO, "GetInfo")["NewUpTime"])
+
     def wan_bytes(self):
         """(received, sent) according to the box; 32-bit counters, so they wrap around."""
         return (int(self.call(WAN, "GetTotalBytesReceived")["NewTotalBytesReceived"]),
@@ -237,6 +246,9 @@ class FritzBox(Module):
         self.running = False
         self.active = None
         self.coverage, self.coverage_why, self._wan, self._sum, self._low = None, "", None, [0, 0, 0], False
+        # Self check: None = not done, "on" = packet acceleration on, "lossy" = the box loses packets, "ok" = complete
+        self.check, self.check_pct, self._check_due, self._checked, self._uptime = None, None, None, 0, None
+        self.check_wait = 10  # seconds the capture may arrive late
 
     def start(self):
         super().start()
@@ -263,6 +275,8 @@ class FritzBox(Module):
         except (FritzError, KeyError, ValueError, OSError) as e:
             self.log.debug("WAN counters: %s", e)
             return
+        self._restart_check()
+        self._run_check()
         st = self.app.engine.stats
         now, old = (wan, (st["bytes"], st["unassigned"]), self.running and self.active == self.interface), self._wan
         self._wan = now
@@ -281,14 +295,84 @@ class FritzBox(Module):
         low = self.coverage < 60
         if not low:
             self.coverage_why = ""
+        elif self.check == "lossy":
+            self.coverage_why = ref("fb.capture_lossy", n=self.check_pct)
         elif other > 20:
             self.coverage_why = ref("fb.coverage_unassigned", other=other)
         else:
             self.coverage_why = ref("fb.coverage_missing")
         self._state(self.capture_state)
         if low and not self._low:
-            self.app.message(ref("fb.coverage_subject"), ref("fb.coverage_text", n=self.coverage, why=self.coverage_why))
+            if self.cfg.get("self_check", True) and time.time() - self._checked > CHECK_EVERY:
+                self._check_due = time.time()  # first find out whether it matters, then report
+                self._run_check()
+            if self.check == "lossy":
+                self.coverage_why = ref("fb.capture_lossy", n=self.check_pct)
+            if self.check in (None, "lossy"):  # "on" was reported by the check, "ok" means nothing to do
+                self.app.message(ref("fb.coverage_subject"), ref("fb.coverage_text", n=self.coverage,
+                                                                 why=self.coverage_why))
         self._low = low
+
+    def _restart_check(self):
+        """A restart of the box turns packet acceleration on again: check a few minutes later."""
+        try:
+            up = self.client.uptime()
+        except (FritzError, KeyError, ValueError, OSError):
+            return
+        if self._uptime is not None and up < self._uptime:
+            self.log.info("FRITZ!Box was restarted, checking the capture again in a few minutes")
+            self._check_due = time.time() + CHECK_AFTER_RESTART
+        self._uptime = up
+
+    def _run_check(self):
+        if (not self.cfg.get("self_check", True) or self._check_due is None or time.time() < self._check_due
+                or not (self.running and self.active == self.interface)):
+            return
+        self._check_due, self._checked = None, time.time()
+        pct = self.self_check()
+        if pct is None:
+            return
+        before, self.check_pct = self.check, pct
+        self.check = "on" if pct < ACCEL_BELOW else "lossy" if pct < COMPLETE_FROM else "ok"
+        self.log.info("self check: %d %% of a test download arrived in the capture (%s)", pct, self.check)
+        if self.check == "on" and before != "on":
+            self.app.message(ref("fb.accel_subject"), ref("fb.accel_on"))
+        self._state(self.capture_state)
+
+    def self_check(self):
+        """Downloads 10 MB itself and counts how much of it shows up in the capture. Packet acceleration lets most of
+        a connection pass the capture; VPN, guest network and the box's own traffic play no part here.
+        Returns the percentage or None."""
+        e = self.app.engine
+        try:
+            got = self.download(e)
+            self.stopping.wait(self.check_wait)  # the capture arrives with a delay
+            seen = e.stats["watched"]
+        except (OSError, ssl.SSLError, http.client.HTTPException) as x:
+            self.log.info("self check not possible: %s", x)
+            return None
+        finally:
+            e.watch = set()
+        return min(100, round(100 * seen / got)) if got else None
+
+    @staticmethod
+    def download(engine):
+        c = http.client.HTTPSConnection(CHECK_HOST, timeout=30, context=ssl.create_default_context())
+        try:
+            c.connect()
+            peer = c.sock.getpeername()[0]
+            with engine.lock:
+                engine.watch = {socket.inet_pton(socket.AF_INET6 if ":" in peer else socket.AF_INET, peer)}
+                engine.stats["watched"] = 0
+            c.request("GET", f"/__down?bytes={CHECK_BYTES}", headers={"User-Agent": "cyberhomeguard-check"})
+            r, got = c.getresponse(), 0
+            while chunk := r.read(65536):
+                got += len(chunk)
+            if r.status != 200:
+                raise OSError(f"test server answers with {r.status}")
+            return got
+        finally:
+            c.close()
 
     def _capture_loop(self):
         wait, stage, stopped_at, ended_at = 5, 0, 0, 0
@@ -381,7 +465,8 @@ class FritzBox(Module):
 
     def _state(self, text):
         self.capture_state = text
-        cover = "" if self.coverage is None else ref("fb.coverage", n=self.coverage)
+        cover = "" if self.coverage is None else ref("fb.coverage_checked" if self.check == "ok" else "fb.coverage",
+                                                     n=self.coverage)
         self.status = ref("fb.status", capture=text, cover=cover, hosts=self.hosts_state)
 
     def _capture(self, interface=None, limit=None):
@@ -402,6 +487,8 @@ class FritzBox(Module):
                 now = time.monotonic()
                 if first:  # it only really runs with the first packet
                     first, self.running = False, True
+                    if self._check_due is None and interface == self.interface:
+                        self._check_due = time.time() + CHECK_AFTER_START
                     self.log.info("capture running on %s", interface)
                     self._state(ref("fb.running_fallback" if interface != self.interface else "fb.running", iface=interface))
                 if limit and now - begin > limit:

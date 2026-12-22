@@ -6,7 +6,8 @@ Pokazuje, które urządzenie w sieci domowej, kiedy, dokąd i ile przesyła, zg�
 i na życzenie blokuje. Stworzony dla sieci domowej za FRITZ!Box: działa *obok* routera, nie pomiędzy. Gdy
 CyberHomeGuard przestanie działać, internet działa dalej.
 
-Czysty Python bez dodatkowych pakietów, bez chmury, bez telemetrii. Jedyny ruch na zewnątrz to codzienne pobieranie
+Czysty Python bez dodatkowych pakietów, bez chmury, bez telemetrii. Jedyny ruch na zewnątrz to krótkie pobieranie testowe do
+samosprawdzenia (patrz niżej) i codzienne pobieranie
 list zagrożeń. Interfejs po polsku, niemiecku i angielsku.
 
 <p align="center">
@@ -29,9 +30,38 @@ Powrót do trybu Monitor znosi wszystkie blokady. Po przełączeniu na Action is
 propozycjami. Urządzenia oznaczone „Nigdy nie blokuj” pozostają nietknięte. Automatycznych blokad nigdy nie jest więcej
 niż pięć na godzinę.
 
-## Instalacja (LXC lub VM z Debianem 12/13)
+## Instalacja
 
-1–2 rdzenie, 512 MB RAM, 8 GB dysku, stały adres IP w sieci domowej. Python 3.11 lub nowszy.
+### Czego potrzebujesz
+
+Małego komputera, który działa cały czas. Najlepiej podłączyć go do FRITZ!Box kablem LAN: router wysyła cały ruch
+internetowy domu po raz drugi do tego komputera. Wi-Fi też działa, ale przy szybkich łączach łatwiej o utratę pakietów,
+a sieć Wi-Fi jest bardziej obciążona.
+
+| Komputer | Uwagi |
+|---|---|
+| Raspberry Pi 4 lub 5, wystarczą 2 GB RAM | tani, cichy, mało prądu; z Raspberry Pi OS Lite (64-bit) |
+| Raspberry Pi 3 B+ | działa, raczej dla wolniejszych łączy |
+| mini PC lub stary laptop | z Debianem 12 lub 13 |
+| istniejący serwer, np. z Proxmoxem | jako kontener LXC lub VM z Debianem 12 lub 13 |
+
+Co najmniej 1 rdzeń, 512 MB RAM, 8 GB pamięci i Python 3.11 lub nowszy (jest w Raspberry Pi OS i Debianie 12/13).
+Baza danych zapisuje stale: w Raspberry Pi lepiej użyć dobrej karty pamięci (A2) lub dysku SSD na USB.
+
+### Przygotowanie Raspberry Pi
+
+Jeśli masz już komputer z Linuksem, przejdź do następnej sekcji.
+
+1. Zapisz „Raspberry Pi OS Lite (64-bit)” na karcie pamięci za pomocą
+   [Raspberry Pi Imager](https://www.raspberrypi.com/software/). W ustawieniach Imagera ustaw nazwę użytkownika i hasło
+   oraz włącz SSH.
+2. Podłącz Pi do FRITZ!Box, najlepiej kablem LAN, i włącz (dla Wi-Fi wpisz sieć w Imagerze). W FRITZ!Box w Sieć domowa > Sieć (niem. Heimnetz > Netzwerk) edytuj Pi
+   (ołówek) i zaznacz „Zawsze przypisuj temu urządzeniu ten sam adres IPv4”
+   („Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen”).
+3. Zaloguj się z własnego komputera (Windows: PowerShell, Mac: Terminal): `ssh użytkownik@IP-Pi`.
+   Następnie `sudo apt install -y git` i dalej jak poniżej.
+
+### Instalacja CyberHomeGuard
 
 1. W FRITZ!Box w System > Użytkownicy FRITZ!Box (niem. System > FRITZ!Box-Benutzer) utwórz osobnego użytkownika
    z uprawnieniem „Ustawienia FRITZ!Box”, bez dostępu z internetu. W Sieć domowa > Sieć > Ustawienia sieci
@@ -60,8 +90,11 @@ i pliki dowodowe. Stara instalacja zostaje zatrzymana, ale nie usunięta, więc 
 Wiele routerów FRITZ!Box kieruje trwające połączenia z pominięciem przechwytywania (przyspieszanie pakietów).
 CyberHomeGuard widzi wtedy, kto łączy się z kim, ale prawie nie widzi ilości danych. Rozwiązanie: Pomoc i informacje >
 Wsparcie FRITZ!Box > wyłącz przyspieszanie pakietów (niem. Hilfe und Info > FRITZ!Box-Support > Paketbeschleunigung).
-Kosztuje to moc obliczeniową routera i działa tylko do jego następnego restartu. CyberHomeGuard stale porównuje
-przechwycony ruch z licznikami routera i zgłasza e-mailem oraz w interfejsie, gdy znów czegoś brakuje.
+Kosztuje to moc obliczeniową routera i działa tylko do jego następnego restartu. CyberHomeGuard sprawdza to sam: po
+uruchomieniu, po każdym restarcie routera i gdy brakuje ruchu, pobiera 10 MB z speed.cloudflare.com i liczy, ile z tego
+trafia do przechwytywania. Jeśli brakuje większości, przyspieszanie pakietów jest włączone i dostajesz e-mail oraz
+informację w interfejsie. Jeśli pobieranie dotarło w całości, brakująca reszta jest nieszkodliwa (VPN, sieć dla gości)
+i nie ma żadnej informacji. `self_check = false` w `[module.fritzbox]` wyłącza sprawdzanie.
 
 ### Prędkość i zajęte interfejsy
 

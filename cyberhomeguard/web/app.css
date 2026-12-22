@@ -158,3 +158,4 @@ dialog h2{font-size:1.15rem;margin-bottom:8px} dialog p{margin-bottom:14px} dial
 .login .lang{display:inline-block}
 .kv{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
 .kv>span:last-child{text-align:right}
+.notice.calm{border-left-color:var(--brand)}

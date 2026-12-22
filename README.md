@@ -7,7 +7,7 @@ blocks on request. Made for the home network behind a FRITZ!Box: it runs *next t
 CyberHomeGuard fails, the internet keeps working.
 
 Plain Python without extra packages, no cloud, no telemetry. The only outbound traffic is the daily download of the
-threat lists. Web interface in English, German and Polish.
+threat lists and a short test download for the self check (see below). Web interface in English, German and Polish.
 
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Overview">
@@ -28,9 +28,37 @@ threat lists. Web interface in English, German and Polish.
 Switching back to Monitor releases all blocks. Switching to Action only turns existing alerts into proposals.
 Devices marked “Never block” are never touched. There are never more than five automatic blocks per hour.
 
-## Installation (LXC or VM with Debian 12/13)
+## Installation
 
-1–2 cores, 512 MB RAM, 8 GB disk, fixed IP in the home network. Python 3.11 or newer.
+### What you need
+
+A small computer that runs all the time. Best connect it to the FRITZ!Box with a LAN cable: the box sends all
+internet traffic of the house a second time to this computer. Wi-Fi works too, but with fast connections packets are
+more likely to go missing, and the Wi-Fi gets busier.
+
+| Computer | Note |
+|---|---|
+| Raspberry Pi 4 or 5, 2 GB RAM are enough | cheap, quiet, low power; with Raspberry Pi OS Lite (64-bit) |
+| Raspberry Pi 3 B+ | works, rather for slower connections |
+| mini PC or old laptop | with Debian 12 or 13 |
+| existing server, e.g. with Proxmox | as LXC container or VM with Debian 12 or 13 |
+
+At least 1 core, 512 MB RAM, 8 GB storage and Python 3.11 or newer (included in Raspberry Pi OS and Debian 12/13). The
+database writes all the time: on a Raspberry Pi, better use a good memory card (A2) or a USB SSD.
+
+### Preparing a Raspberry Pi
+
+If you already have a Linux computer, skip to the next section.
+
+1. Write “Raspberry Pi OS Lite (64-bit)” to the memory card with the
+   [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In the Imager's settings, set a user name and password
+   and turn on SSH.
+2. Connect the Pi to the FRITZ!Box, best with a LAN cable, and switch it on (for Wi-Fi, enter it in the Imager). In the FRITZ!Box under Home Network > Network,
+   edit the Pi (pencil) and tick “Always assign this network device the same IPv4 address”.
+3. Log in from your own PC (Windows: PowerShell, Mac: Terminal): `ssh username@IP-of-the-Pi`.
+   Then `sudo apt install -y git` and continue below.
+
+### Installing CyberHomeGuard
 
 1. In the FRITZ!Box under System > FRITZ!Box Users, create a separate user with the permission
    “FRITZ!Box Settings”, without access from the internet. Under Home Network > Network > Network Settings,
@@ -58,8 +86,11 @@ password and evidence files. The old installation is stopped but left in place, 
 
 Many FRITZ!Boxes route running connections past the capture via packet acceleration. CyberHomeGuard then still
 sees who contacts whom, but hardly any volumes. Fix: Help and Info > FRITZ!Box Support > packet acceleration
-inactive. This costs CPU power of the box and only lasts until its next restart. CyberHomeGuard keeps comparing the
-capture with the counters of the box and reports by mail and in the interface when something is missing again.
+inactive. This costs CPU power of the box and only lasts until its next restart. CyberHomeGuard checks this itself: after its
+start, after every restart of the box and when traffic is missing, it downloads 10 MB from speed.cloudflare.com and
+counts how much of it shows up in the capture. If most of it is missing, packet acceleration is on, and you get a mail
+and a note in the interface. If the download arrived completely, the missing rest is harmless (VPN, guest network)
+and there is no note. `self_check = false` under `[module.fritzbox]` turns the check off.
 
 ### Speed and busy interfaces
 

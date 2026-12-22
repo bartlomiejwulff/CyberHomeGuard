@@ -134,12 +134,22 @@ class Api:
                 "fault": self.text(fault) if fault else "",
                 "coverage": next((m.coverage for m in self.app.modules if getattr(m, "coverage", None) is not None), None),
                 "coverage_why": self.coverage_why(),
+                "check": next((m.check for m in self.app.modules if getattr(m, "check", None)), None),
+                "learning_days": self.learning_days(),
                 "open": self.store.one("SELECT count(*) n FROM alert WHERE state='open'")["n"],
                 "new": self.store.one("SELECT count(DISTINCT incident) n FROM alert WHERE state IN ('new','open')")["n"],
                 "blocks": len(p.active()), "device_blockable": bool(p.blocker(None)),
                 "domain_blockable": bool(p.blocker("x.de")), "categories": list(CATEGORIES), "language": self.app.lang,
                 "modules": [{"name": m.name, "title": m.title, "ok": m.ready, "status": self.text(m.status),
                              "abilities": [self.t("ability." + a) for a in m.abilities()]} for m in self.app.modules]}
+
+    def learning_days(self):
+        """Days until the learning phase of the installation ends; 0 when done."""
+        first = self.store.one("SELECT min(first_seen) t FROM device")["t"]
+        if first is None:
+            first = time.time()
+        left = first + self.app.registry.learn_days * 86400 - time.time()
+        return int(-(-left // 86400)) if left > 0 else 0
 
     def series(self, rows, days, first, hour0):
         if days == 1:
