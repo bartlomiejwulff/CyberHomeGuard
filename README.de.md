@@ -28,9 +28,35 @@ Bedrohungslisten. Oberfläche auf Deutsch, Englisch und Polnisch.
 Zurück auf Monitor hebt alle Sperren auf. Beim Wechsel auf Action werden vorhandene Alarme nur zu Vorschlägen.
 Geräte mit „Nie sperren“ bleiben unangetastet. Mehr als fünf automatische Sperren pro Stunde gibt es nicht.
 
-## Installation (LXC oder VM mit Debian 12/13)
+## Installation
 
-1 bis 2 Kerne, 512 MB RAM, 8 GB Platte, feste IP im Heimnetz, Python 3.11 oder neuer.
+### Was du brauchst
+
+Einen kleinen Rechner, der dauerhaft läuft und mit einem **LAN-Kabel** an der FRITZ!Box hängt. WLAN reicht nicht, denn
+die Box schickt den gesamten Internetverkehr des Hauses ein zweites Mal an diesen Rechner.
+
+| Rechner | Hinweis |
+|---|---|
+| Raspberry Pi 4 oder 5, 2 GB RAM reichen | günstig, leise, braucht wenig Strom; mit Raspberry Pi OS Lite (64-bit) |
+| Raspberry Pi 3 B+ | geht, eher für langsamere Anschlüsse |
+| Mini-PC oder alter Laptop | mit Debian 12 oder 13 |
+| vorhandener Server, z. B. mit Proxmox | als LXC-Container oder VM mit Debian 12 oder 13 |
+
+Mindestens 1 Kern, 512 MB RAM, 8 GB Speicher und Python 3.11 oder neuer (bei Raspberry Pi OS und Debian 12/13 schon
+dabei). Die Datenbank schreibt laufend: Beim Raspberry Pi lieber eine gute Speicherkarte (A2) oder eine USB-SSD nehmen.
+
+### Raspberry Pi vorbereiten
+
+Wer schon einen Linux-Rechner hat, springt zum nächsten Abschnitt.
+
+1. Mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) „Raspberry Pi OS Lite (64-bit)“ auf die
+   Speicherkarte schreiben. In den Einstellungen des Imagers Benutzername und Passwort festlegen und SSH einschalten.
+2. Den Pi per LAN-Kabel an die FRITZ!Box anschließen und einschalten. In der FRITZ!Box unter Heimnetz > Netzwerk beim
+   Pi auf den Stift tippen und „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken.
+3. Vom eigenen PC aus anmelden (Windows: PowerShell, Mac: Terminal): `ssh benutzername@IP-des-Pi`.
+   Dann `sudo apt install -y git` und weiter wie unten.
+
+### CyberHomeGuard installieren
 
 1. In der FRITZ!Box unter System > FRITZ!Box-Benutzer einen eigenen Benutzer mit dem Recht „FRITZ!Box Einstellungen“
    anlegen, ohne Zugang aus dem Internet. Unter Heimnetz > Netzwerk > Netzwerkeinstellungen den „Zugriff für

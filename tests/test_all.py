@@ -1260,7 +1260,7 @@ class FritzBox(unittest.TestCase):
             self.srv.wan["Received"] += 200_000_000
             app.engine.stats["bytes"] += 8_000_000
             m._check_coverage()
-        self.assertEqual((m.coverage, [de_ref(x) for x in sent]), (4, ["Mitschnitt unvollständig"]))
+        self.assertEqual((m.coverage, [de_ref(x) for x in sent]), (4, ["Hinweis: Mitschnitt nicht vollständig"]))
         self.assertIn("Paketbeschleunigung", de_ref(m.coverage_why))
         self.srv.wan["Received"] += 200_000_000
         app.engine.stats["unassigned"] += 150_000_000

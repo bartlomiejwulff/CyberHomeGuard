@@ -28,9 +28,36 @@ threat lists. Web interface in English, German and Polish.
 Switching back to Monitor releases all blocks. Switching to Action only turns existing alerts into proposals.
 Devices marked “Never block” are never touched. There are never more than five automatic blocks per hour.
 
-## Installation (LXC or VM with Debian 12/13)
+## Installation
 
-1–2 cores, 512 MB RAM, 8 GB disk, fixed IP in the home network. Python 3.11 or newer.
+### What you need
+
+A small computer that runs all the time and is connected to the FRITZ!Box with a **LAN cable**. Wi-Fi is not enough,
+because the box sends all internet traffic of the house a second time to this computer.
+
+| Computer | Note |
+|---|---|
+| Raspberry Pi 4 or 5, 2 GB RAM are enough | cheap, quiet, low power; with Raspberry Pi OS Lite (64-bit) |
+| Raspberry Pi 3 B+ | works, rather for slower connections |
+| mini PC or old laptop | with Debian 12 or 13 |
+| existing server, e.g. with Proxmox | as LXC container or VM with Debian 12 or 13 |
+
+At least 1 core, 512 MB RAM, 8 GB storage and Python 3.11 or newer (included in Raspberry Pi OS and Debian 12/13). The
+database writes all the time: on a Raspberry Pi, better use a good memory card (A2) or a USB SSD.
+
+### Preparing a Raspberry Pi
+
+If you already have a Linux computer, skip to the next section.
+
+1. Write “Raspberry Pi OS Lite (64-bit)” to the memory card with the
+   [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In the Imager's settings, set a user name and password
+   and turn on SSH.
+2. Connect the Pi to the FRITZ!Box with a LAN cable and switch it on. In the FRITZ!Box under Home Network > Network,
+   edit the Pi (pencil) and tick “Always assign this network device the same IPv4 address”.
+3. Log in from your own PC (Windows: PowerShell, Mac: Terminal): `ssh username@IP-of-the-Pi`.
+   Then `sudo apt install -y git` and continue below.
+
+### Installing CyberHomeGuard
 
 1. In the FRITZ!Box under System > FRITZ!Box Users, create a separate user with the permission
    “FRITZ!Box Settings”, without access from the internet. Under Home Network > Network > Network Settings,

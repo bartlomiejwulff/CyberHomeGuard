@@ -2,6 +2,8 @@
 
 ## 0.6.1
 - Fix: a device behind a port forwarding whose internet access is blocked in the FRITZ!Box was reported as "accepts connections from listed addresses". The device does answer, but the box stops the answer and resets the connection itself. Such resets are recognised by their TTL (only one hop away, nothing from the internet arrives like that) and no longer count as an accepted connection.
+- The note about an incomplete capture now says plainly that monitoring continues and that VPN, guest network and the box's own traffic are usual, harmless causes; packet acceleration only when the value drops after a restart of the box.
+- README: what hardware is enough (Raspberry Pi 4/5, mini PC, existing server) and a step-by-step guide for the Raspberry Pi.
 
 ## 0.6.0
 - Behaviour analysis. New rules: **scan** (30 addresses on one port or 20 ports on one address within 10 minutes, nobody answers; HTTPS excluded, web ports only for watched devices), **password guessing** (60 accepted connections from the same internet address to the same port within 10 minutes), **upload to a new target** (20 MB a day to a target known for less than a week), **new port** (outgoing TCP port a watched device never used).

@@ -29,9 +29,37 @@ Powrót do trybu Monitor znosi wszystkie blokady. Po przełączeniu na Action is
 propozycjami. Urządzenia oznaczone „Nigdy nie blokuj” pozostają nietknięte. Automatycznych blokad nigdy nie jest więcej
 niż pięć na godzinę.
 
-## Instalacja (LXC lub VM z Debianem 12/13)
+## Instalacja
 
-1–2 rdzenie, 512 MB RAM, 8 GB dysku, stały adres IP w sieci domowej. Python 3.11 lub nowszy.
+### Czego potrzebujesz
+
+Małego komputera, który działa cały czas i jest podłączony do FRITZ!Box **kablem LAN**. Wi-Fi nie wystarczy, bo router
+wysyła cały ruch internetowy domu po raz drugi do tego komputera.
+
+| Komputer | Uwagi |
+|---|---|
+| Raspberry Pi 4 lub 5, wystarczą 2 GB RAM | tani, cichy, mało prądu; z Raspberry Pi OS Lite (64-bit) |
+| Raspberry Pi 3 B+ | działa, raczej dla wolniejszych łączy |
+| mini PC lub stary laptop | z Debianem 12 lub 13 |
+| istniejący serwer, np. z Proxmoxem | jako kontener LXC lub VM z Debianem 12 lub 13 |
+
+Co najmniej 1 rdzeń, 512 MB RAM, 8 GB pamięci i Python 3.11 lub nowszy (jest w Raspberry Pi OS i Debianie 12/13).
+Baza danych zapisuje stale: w Raspberry Pi lepiej użyć dobrej karty pamięci (A2) lub dysku SSD na USB.
+
+### Przygotowanie Raspberry Pi
+
+Jeśli masz już komputer z Linuksem, przejdź do następnej sekcji.
+
+1. Zapisz „Raspberry Pi OS Lite (64-bit)” na karcie pamięci za pomocą
+   [Raspberry Pi Imager](https://www.raspberrypi.com/software/). W ustawieniach Imagera ustaw nazwę użytkownika i hasło
+   oraz włącz SSH.
+2. Podłącz Pi kablem LAN do FRITZ!Box i włącz. W FRITZ!Box w Sieć domowa > Sieć (niem. Heimnetz > Netzwerk) edytuj Pi
+   (ołówek) i zaznacz „Zawsze przypisuj temu urządzeniu ten sam adres IPv4”
+   („Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen”).
+3. Zaloguj się z własnego komputera (Windows: PowerShell, Mac: Terminal): `ssh użytkownik@IP-Pi`.
+   Następnie `sudo apt install -y git` i dalej jak poniżej.
+
+### Instalacja CyberHomeGuard
 
 1. W FRITZ!Box w System > Użytkownicy FRITZ!Box (niem. System > FRITZ!Box-Benutzer) utwórz osobnego użytkownika
    z uprawnieniem „Ustawienia FRITZ!Box”, bez dostępu z internetu. W Sieć domowa > Sieć > Ustawienia sieci
