@@ -186,8 +186,9 @@ Operator sieci i kraj pochodzą z bazy danych [iptoasn.com](https://iptoasn.com)
 | threats | pobieranie list zagrożeń, aktywny także bez wpisu | opcjonalny |
 | mail | alarmy i raporty | opcjonalny |
 | webhook | alarmy jako JSON, np. dla Home Assistant | opcjonalny |
+| fritzfilter | blokowanie domen przez filtr DNS FRITZ!Box (FRITZ!OS 8.50+), dla wszystkich urządzeń | opcjonalny |
 
-Blokowanie pojedynczych domen wymaga `dns` lub `adguard`. Własne moduły: dziedzicz po `cyberhomeguard.module.Module`
+Blokowanie pojedynczych domen wymaga `dns`, `adguard` lub `fritzfilter`. Z `fritzfilter` CyberHomeGuard udostępnia pod własnym adresem małą listę blokowanych domen; FRITZ!Box pobiera ją jako jedną ze swoich list filtrów DNS. W System > Filtr DNS FRITZ!Box CyberHomeGuard sprawdza, czy twój router ma filtr, i pokazuje, jak jednorazowo podłączyć listę. Własne moduły: dziedzicz po `cyberhomeguard.module.Module`
 i dodaj przez `[module.nazwa]` oraz `class = "pakiet.plik:Klasa"`.
 
 ## Czego nie potrafi

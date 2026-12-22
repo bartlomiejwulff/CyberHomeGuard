@@ -672,6 +672,12 @@ class Api:
         job.update(result)
         app.restart()  # capture back on
 
+    def get_fritzfilter(self, q):
+        ff = self.app.policy.module("fritzfilter")
+        if not ff:
+            raise ApiError("err.not_found", 404)
+        return ff.state()
+
     def post_setupdone(self, b):
         self.store.set("setup", "done")
         return {}
@@ -732,6 +738,13 @@ class Handler(BaseHTTPRequestHandler):
                               [("Content-Disposition", f'attachment; filename="{name}"')])
         if path == "/health":
             return self.reply(200, {"ok": True})
+        m = re.fullmatch(r"/blocklist/([A-Za-z0-9_-]{10,64})\.txt", path)
+        if m:  # public for the FRITZ!Box, protected by the token in the address
+            ff = self.server.api.app.policy.module("fritzfilter")
+            if not ff or not hmac.compare_digest(m[1].encode(), (ff.token or "").encode()):
+                return self.error(404, "err.not_found")
+            ff.fetched(self.client_address[0])
+            return self.reply(200, ff.text().encode(), "text/plain")
         m = re.fullmatch(r"/api/([a-z]+)", path)
         if not m:
             return self.error(404, "err.not_found")
