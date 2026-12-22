@@ -42,6 +42,7 @@
  "alert.worm_port": "Verbindung zu {target}, Port {port}: {service}.",
  "alert.wrong_protocol": "{value} bei {host}, Port {port}.",
  "answer.accepted": "angenommen",
+ "answer.cut": "von der Box abgebrochen",
  "answer.none": "keine",
  "answer.refused": "abgewiesen",
  "category.camera": "Kamera",

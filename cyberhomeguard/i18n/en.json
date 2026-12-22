@@ -42,6 +42,7 @@
  "alert.worm_port": "Connection to {target}, port {port}: {service}.",
  "alert.wrong_protocol": "{value} at {host}, port {port}.",
  "answer.accepted": "accepted",
+ "answer.cut": "reset by the router",
  "answer.none": "none",
  "answer.refused": "refused",
  "category.camera": "Camera",

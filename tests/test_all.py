@@ -496,6 +496,31 @@ class Direction(unittest.TestCase):
         self.assertEqual(sorted(rules), ["reachable", "suspicious_ip"])
         self.assertIn("von außen mit Port 5001", dict(self.alerts())["suspicious_ip"])
 
+    def test_router_reset_is_no_connection(self):
+        # Real capture: port forwarding lets the SYN in, the device answers, but its internet access is blocked in the
+        # FRITZ!Box. The box resets the connection itself (TTL 63, 0.05 ms later); the scanner never got an answer.
+        a, b = (sim.ROUTER, self.NAS)
+        for i in range(2):
+            self.pkt(False, 21117, "45.148.10.122", 20540 + i, 0x02)
+            self.pkt(True, 21117, "45.148.10.122", 20540 + i, 0x12)
+            p = sim.tcp(a, b, "45.148.10.122", 20540 + i, "192.168.178.10", 21117, b"", 0x04, ttl=63)
+            self.app.engine.packet(self.ts, p, len(p), 1)
+            self.flush()
+        self.assertEqual(self.alerts(), [])
+        # The same from a scanner that resets itself (TTL as in its SYN): the port is reachable from outside
+        self.pkt(False, 21117, "45.148.10.122", 20600, 0x02)
+        self.pkt(True, 21117, "45.148.10.122", 20600, 0x12)
+        self.pkt(False, 21117, "45.148.10.122", 20600, 0x04)
+        self.flush()
+        self.assertEqual(sorted(r for r, _ in self.alerts()), ["reachable", "suspicious_ip"])
+
+    def test_ttl(self):
+        from cyberhomeguard import packets
+        p = sim.tcp(sim.ROUTER, self.NAS, "45.148.10.122", 1, "192.168.178.10", 2, b"", 4, ttl=63)
+        self.assertEqual(packets.ttl(1, p), 63)
+        self.assertEqual(packets.ttl(1, sim.tcp(sim.ROUTER, self.NAS, "2a00::1", 1, "2a00::2", 2)), 52)
+        self.assertIsNone(packets.ttl(1, b"\x00" * 10))
+
     def test_own_connection_is_certain(self):
         self.pkt(True, 40100, "77.90.185.243", 16631, 0x02)
         self.flush()
