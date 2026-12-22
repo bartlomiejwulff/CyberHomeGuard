@@ -114,6 +114,7 @@
  "fb.why.busy": "interface {iface} delivers nothing. Is another capture already running there?",
  "fb.why.ended": "the FRITZ!Box ended the capture",
  "fb.why.error": "{error}",
+ "fb.why.feedback": "the capture on {iface} was capturing its own stream",
  "fb.why.stall": "no packet on interface {iface} for {s} seconds",
  "finding.cert_problem": "Certificate",
  "finding.certificate": "Certificate from",

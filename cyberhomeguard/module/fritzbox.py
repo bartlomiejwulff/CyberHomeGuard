@@ -30,6 +30,10 @@ def _text(why):
     return t("en", why["k"], **why.get("p", {}))
 
 
+class Feedback(Exception):
+    """The capture on the LAN interface is capturing its own stream."""
+
+
 class FritzError(Exception):
     pass
 
@@ -293,6 +297,16 @@ class FritzBox(Module):
             got, why = self._attempt(self.interface)
             if self.stopping.is_set():
                 break
+            if got and why["k"] == "fb.why.feedback" and self.fallback and self.fallback != self.interface:
+                # The capture stream itself is being captured: give the own interface a break, then try again
+                self.log.warning("capture on %s captures itself, falling back to %s for 5 minutes", self.interface,
+                                 self.fallback)
+                self._state(ref("fb.interrupted", why=why))
+                got, other = self._attempt(self.fallback, limit=300)
+                if not got:
+                    self.log.warning("no capture on %s: %s", self.fallback, _text(other))
+                    self.stopping.wait(60)
+                continue
             if got:  # ran and broke off
                 stage = 0
                 wait, ended_at = (5 if got > 1000 else min(wait * 2, 60)), time.monotonic()
@@ -352,6 +366,8 @@ class FritzBox(Module):
             why = ref("fb.why.stall", s=STALL, iface=interface)
         except Busy:
             why = ref("fb.why.busy", iface=interface)
+        except Feedback:
+            why = ref("fb.why.feedback", iface=interface)
         except Exception as e:
             why = ref("fb.why.error", error=str(e))
         finally:
@@ -371,6 +387,7 @@ class FritzBox(Module):
     def _capture(self, interface=None, limit=None):
         interface = interface or self.interface
         engine, own = self.app.engine, {socket.inet_aton(a) for a in self.app.nets.own if "." in a}
+        box = self._box_ip()
         with self.client.capture(interface, self.cfg.get("snaplen", 1600)) as r:
             self.stream, self.active = r, interface
             try:
@@ -393,16 +410,26 @@ class FritzBox(Module):
                     alive = now
                     threading.Thread(target=self._keepalive, daemon=True).start()
                 if watch:
-                    # On the LAN interface the capture could capture itself and build up
+                    # On the LAN interface the capture could capture its own stream and build up. Only the stream counts:
+                    # from the box to us. Downloads of this machine from the internet are normal traffic.
                     total += origlen
-                    if data[12:14] == b"\x08\x00" and data[30:34] in own and data[34:36] in (b"\x00\x50", b"\x01\xbb"):
+                    if (data[12:14] == b"\x08\x00" and data[26:30] == box and data[30:34] in own
+                            and data[34:36] in (b"\x00\x50", b"\x01\xbb")):
                         loop += origlen
                         if loop > 5e6 and loop > total * .5 and now - t0 < 10:
-                            self.interface = "3-0"
-                            raise FritzError("feedback loop detected, switching to interface 3-0")
+                            raise Feedback()
                     if now - t0 > 10:
                         loop, total, t0 = 0, 0, now
                 engine.live_packet(ts, data, origlen, reader.linktype)
+
+    def _box_ip(self):
+        try:
+            host = self.client.host
+            if host.count(":") == 1:  # host:port
+                host = host.split(":")[0]
+            return socket.inet_aton(socket.gethostbyname(host))
+        except OSError:
+            return b"\0\0\0\0"  # unknown: then no feedback detection rather than a false one
 
     def _keepalive(self):
         try:

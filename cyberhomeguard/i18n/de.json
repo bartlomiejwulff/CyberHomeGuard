@@ -114,6 +114,7 @@
  "fb.why.busy": "Schnittstelle {iface} liefert nichts. Läuft dort schon ein anderer Mitschnitt?",
  "fb.why.ended": "Die FRITZ!Box hat den Mitschnitt beendet",
  "fb.why.error": "{error}",
+ "fb.why.feedback": "Der Mitschnitt auf {iface} hat sich selbst mitgeschnitten",
  "fb.why.stall": "{s} Sekunden lang kein Paket auf Schnittstelle {iface}",
  "finding.cert_problem": "Zertifikat",
  "finding.certificate": "Zertifikat von",

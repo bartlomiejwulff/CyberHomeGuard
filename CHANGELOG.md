@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.2
+- Fix: downloads of the machine CyberHomeGuard runs on were mistaken for the capture capturing itself. The capture then switched to 3-0 for good and stopped until a restart. Now only the capture stream from the box counts, and the switch is temporary.
+
 ## 0.5.1
 - New setting `fallback_interface` under `[module.fritzbox]`; `""` turns the fallback off (for boxes where 3-0 does not work).
 - The status now shows why the own interface failed, not why the fallback failed.

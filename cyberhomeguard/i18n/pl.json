@@ -114,6 +114,7 @@
  "fb.why.busy": "interfejs {iface} nic nie dostarcza. Czy działa tam już inne przechwytywanie?",
  "fb.why.ended": "FRITZ!Box zakończył przechwytywanie",
  "fb.why.error": "{error}",
+ "fb.why.feedback": "przechwytywanie na {iface} przechwytywało własny strumień",
  "fb.why.stall": "brak pakietów na interfejsie {iface} przez {s} s",
  "finding.cert_problem": "Certyfikat",
  "finding.certificate": "Certyfikat od",

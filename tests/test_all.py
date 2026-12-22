@@ -968,6 +968,19 @@ class FritzBox(unittest.TestCase):
         self.assertEqual(m.capture_state["p"]["why"]["k"], "fb.why.aborts")
         self.assertEqual(m.capture_state["p"]["why"]["p"]["iface"], "2-0")  # the own interface, not the fallback
 
+    def test_own_downloads_are_no_feedback(self):
+        """A machine that downloads a lot itself (e.g. a scraper) must not count as the capture capturing itself."""
+        for src, sport, feedback in (("93.184.216.34", 443, False), ("127.0.0.1", 80, True)):
+            app = make({**self.cfg, "fritzbox": {**self.cfg["fritzbox"], "interface": "1-lan"}})
+            me = next(a for a in app.nets.own if "." in a)
+            now = time.time()
+            pkts = [(now + i / 1000, sim.tcp(sim.ROUTER, b"\x02\0\0\0\1\x99", src, sport, me, 50000, b"x" * 1400,
+                                             seq=1 + i * 1400)) for i in range(4000)]
+            self.srv.stream, self.srv.ifaces = sim.pcap(pkts), ["1-lan", "3-0"]
+            m = app.modules[0]
+            got, why = m._attempt("1-lan")
+            self.assertEqual((why["k"] == "fb.why.feedback", m.interface), (feedback, "1-lan"), src)
+
     def test_diagnose(self):
         from cyberhomeguard import diagnose
         cfg = {"module": self.cfg}
