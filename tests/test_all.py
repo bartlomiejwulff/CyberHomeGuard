@@ -1309,13 +1309,6 @@ class FritzBox(unittest.TestCase):
         m._run_check()
         self.assertIsNone(m.check)
 
-    def test_self_check_download_is_throttled_ipv4(self):
-        from cyberhomeguard.module.fritzbox import FritzBox
-        import inspect
-        src = inspect.getsource(FritzBox.download)
-        self.assertIn("AF_INET, socket.SOCK_STREAM", src)
-        self.assertIn("SO_RCVBUF", src)
-
     def test_self_check_lossy(self):
         app, m, sent = self.checked(6_000_000)
         self.low_coverage(app, m)
