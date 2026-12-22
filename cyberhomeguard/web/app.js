@@ -605,8 +605,8 @@ const views = {
       h("div.stack", {},
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.modules"))), s.modules.length ? h("ul.rows", {}, s.modules.map(m => h("li", {},
           h("strong", {}, m.title), " ", h("span.tag", {}, m.ok ? T("ui.running") : T("ui.faulty")), h("div.brk", {}, m.status),
-          m.abilities.length ? h("div.small.muted", {}, T("ui.can", { list: m.abilities.join(", ") })) : null))) : h("p.empty", {}, T("ui.no_modules")),
-          s.modules.some(m => m.name === "mail") && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))),
+          m.abilities.length ? h("div.small.muted", {}, T("ui.can", { list: m.abilities.join(", ") })) : null,
+          m.name === "mail" && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))))) : h("p.empty", {}, T("ui.no_modules"))),
         await settingsCard(),
         s.modules.some(m => m.name === "fritzfilter") && await fritzfilterCard(),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rules"))), s.mode === "monitor"

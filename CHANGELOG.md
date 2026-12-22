@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+- System > Modules: the button for a test mail sits with the mail module instead of below all modules.
+- Module names are translated (e.g. "Bedrohungslisten" instead of "Threat lists").
+
 ## 0.9.0
 - New module `fritzfilter`: blocks domains through the DNS filter of the FRITZ!Box (FRITZ!OS 8.50 and newer). CyberHomeGuard offers the list of domains it blocks at its own address (with a secret token); the box fetches it as a filter list. The list only contains what was blocked in action mode, so it stays small. Blocks apply to all devices that use the box as DNS server.
 - System > FRITZ!Box DNS filter: checks model and FRITZ!OS of the box (yes / maybe / not yet), shows how to set up the list once and when the box fetched it last.
