@@ -12,6 +12,7 @@ Bedrohungslisten. Oberfläche auf Deutsch, Englisch und Polnisch.
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Übersicht">
   <img src="docs/incident.png" width="270" alt="Vorfallseite">
+  <img src="docs/scan.png" width="270" alt="Scan-Alarm">
 </p>
 
 *Screenshots der Demo mit erfundenen Daten (`cyberhomeguard demo`).*

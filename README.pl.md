@@ -12,6 +12,7 @@ list zagrożeń. Interfejs po polsku, niemiecku i angielsku.
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Przegląd">
   <img src="docs/incident.png" width="270" alt="Strona incydentu">
+  <img src="docs/scan.png" width="270" alt="Alarm skanowania">
 </p>
 
 *Zrzuty ekranu z wersji demonstracyjnej z wymyślonymi danymi (`cyberhomeguard demo`).*

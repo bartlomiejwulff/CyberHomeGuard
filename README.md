@@ -12,6 +12,7 @@ threat lists. Web interface in English, German and Polish.
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Overview">
   <img src="docs/incident.png" width="270" alt="Incident page">
+  <img src="docs/scan.png" width="270" alt="Scan alert">
 </p>
 
 *Screenshots of the demo with made-up data (`cyberhomeguard demo`).*
