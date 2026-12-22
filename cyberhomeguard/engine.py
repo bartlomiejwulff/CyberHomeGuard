@@ -103,7 +103,7 @@ class Engine:
         self.started, self.last_packet, self.lag, self._mindiff = time.time(), 0, 0.0, None
         self.dns_seen_at, self._raw_mac, self.router_mac = {}, {}, None
         self.blocked_names = collections.OrderedDict()  # listed names that were recently answered as blocked
-        self.watch = set()  # remote addresses whose received bytes are counted (self check of the capture)
+        self.watch, self.watch_last = set(), 0  # self check of the capture: counted address, time of its last packet
 
     # ------------------------------------------------------------ input
 
@@ -152,6 +152,7 @@ class Engine:
         self.stats["bytes"] += origlen
         if not out and remote in self.watch:
             self.stats["watched"] += origlen
+            self.watch_last = ts
         key = (client, cport, remote, rport, proto)
         with self.lock:
             f = self.flows.get(key)
