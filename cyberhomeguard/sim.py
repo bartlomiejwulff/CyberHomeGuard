@@ -14,11 +14,11 @@ def ip(a):
     return socket.inet_pton(socket.AF_INET6 if ":" in a else socket.AF_INET, a)
 
 
-def eth(smac, dmac, src, dst, proto, body):
+def eth(smac, dmac, src, dst, proto, body, ttl=64):
     if ":" in src:
-        head, et = struct.pack(">IHBB", 6 << 28, len(body), proto, 64) + ip(src) + ip(dst), b"\x86\xdd"
+        head, et = struct.pack(">IHBB", 6 << 28, len(body), proto, ttl) + ip(src) + ip(dst), b"\x86\xdd"
     else:
-        head = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(body), 1, 0, 64, proto, 0) + ip(src) + ip(dst)
+        head = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(body), 1, 0, ttl, proto, 0) + ip(src) + ip(dst)
         et = b"\x08\x00"
     return dmac + smac + et + head + body
 
@@ -27,8 +27,11 @@ def udp(smac, dmac, src, sport, dst, dport, data=b""):
     return eth(smac, dmac, src, dst, 17, struct.pack(">HHHH", sport, dport, 8 + len(data), 0) + data)
 
 
-def tcp(smac, dmac, src, sport, dst, dport, data=b"", flags=0x18, seq=1):
-    return eth(smac, dmac, src, dst, 6, struct.pack(">HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, 1, 0x50, flags, 9999, 0, 0) + data)
+def tcp(smac, dmac, src, sport, dst, dport, data=b"", flags=0x18, seq=1, ttl=None):
+    if ttl is None:
+        ttl = 64 if src.startswith(("192.168.", "10.", "fd")) else 52  # from the internet: some hops away
+    return eth(smac, dmac, src, dst, 6, struct.pack(">HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, 1, 0x50, flags, 9999, 0, 0) + data,
+               ttl)
 
 
 def qname(name):

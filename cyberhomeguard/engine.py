@@ -37,15 +37,18 @@ def _dns_blocked(old, blocked, ev):
 class Flow:
     """One connection. how: syn = handshake seen (sure), service = learned service in the house, port = inferred from
     the ports, first = who sent first (UDP), unknown = no clues. answered/refused: reply of the device in the house, for
-    outgoing connections answered = the other side replied. tried = counted as an unanswered attempt."""
+    outgoing connections answered = the other side replied. tried = counted as an unanswered attempt.
+    cut = the router reset an incoming connection the device had accepted, before anything got through.
+    talked = the remote side sent content."""
     __slots__ = ("up", "down", "new", "name", "src", "first", "last", "inbound", "buf", "seq", "deep", "how",
-                 "answered", "refused", "ev", "keep", "total", "tried")
+                 "answered", "refused", "ev", "keep", "total", "tried", "cut",
+                 "talked")
 
     def __init__(self, ts, inbound, how="unknown"):
         self.up = self.down = 0
         self.new, self.name, self.src, self.first, self.last = True, None, None, ts, ts
         self.inbound, self.buf, self.seq, self.deep, self.how = inbound, None, None, None, how
-        self.answered = self.refused = self.tried = False
+        self.answered = self.refused = self.tried = self.cut = self.talked = False
         self.ev, self.keep, self.total = None, None, [0, 0]  # ev: packet headers as evidence, keep: what they are collected for
 
     @property
@@ -55,6 +58,7 @@ class Flow:
 
 PROTO = {6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMPv6"}
 ATTEMPT_WAIT = 8  # seconds without an answer after which an outgoing TCP attempt counts as unanswered
+BOX_TTL = 63  # TTL of packets the router itself sends into the home network; nothing from the internet arrives so high
 HOLD_DNS = 45  # seconds a DNS hit waits for the block information from AdGuard
 EVIDENCE_FIRST, EVIDENCE_MAX = 8, 300
 
@@ -172,6 +176,14 @@ class Engine:
                         self.listening.add((client, cport, proto))
             elif not out and not f.inbound and not f.answered and not flags & 4:
                 f.answered = True  # anything but a RST: somebody is there
+            elif (not out and f.inbound and f.answered and proto == P.TCP and flags & 4 and not f.talked
+                  and (P.ttl(linktype, data) or 0) >= BOX_TTL):
+                # A reset "from the internet" that is only one hop away comes from the FRITZ!Box itself: it let the
+                # request in (port forwarding) but stopped the device's answer, e.g. because its internet access
+                # is blocked. The other side never got a connection.
+                f.answered, f.cut = False, True
+            if not out and off < end:
+                f.talked = True
             deep = f.deep
             if deep is not None and not deep.done and proto in (P.TCP, P.UDP):
                 try:
@@ -288,7 +300,7 @@ class Engine:
     def _way(f):
         if not f.inbound:
             return "out" if f.sure else "out?"
-        return "in" if f.answered else "in-refused" if f.refused else "in-unanswered"
+        return "in" if f.answered else "in-refused" if f.refused else "in-cut" if f.cut else "in-unanswered"
 
     def _hit(self, client, kind, indicator, hit, port, name, blocked=False, way="out", ev=None, flow=None):
         key = (client, kind, indicator)
@@ -326,7 +338,7 @@ class Engine:
         if f.name:
             d["name"] = f.name
         if f.inbound:
-            d["answer"] = "accepted" if f.answered else "refused" if f.refused else "none"
+            d["answer"] = "accepted" if f.answered else "refused" if f.refused else "cut" if f.cut else "none"
         return {**d, **(extra or {})}
 
     # ------------------------------------------------------------ evaluation

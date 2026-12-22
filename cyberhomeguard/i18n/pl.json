@@ -42,6 +42,7 @@
  "alert.worm_port": "Połączenie z {target}, port {port}: {service}.",
  "alert.wrong_protocol": "{value} u {host}, port {port}.",
  "answer.accepted": "przyjęto",
+ "answer.cut": "przerwane przez router",
  "answer.none": "brak",
  "answer.refused": "odrzucono",
  "category.camera": "Kamera",

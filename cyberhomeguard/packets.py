@@ -62,6 +62,23 @@ class PcapReader:
             yield sec + frac / self.div, data, origlen
 
 
+def ttl(linktype, data):
+    """TTL (IPv4) or hop limit (IPv6) of a packet, or None."""
+    try:
+        off = {DLT_SLL: 16, DLT_RAW: 0, 12: 0, 14: 0, 228: 0, 229: 0, DLT_NULL: 4}.get(linktype)
+        if linktype == DLT_ETHERNET:
+            off, etype = 14, data[12] << 8 | data[13]
+            while etype in (0x8100, 0x88A8):
+                etype, off = data[off + 2] << 8 | data[off + 3], off + 4
+            if etype == 0x8864:
+                off += 8
+        if off is None:
+            return None
+        return data[off + 8] if data[off] >> 4 == 4 else data[off + 7]
+    except IndexError:
+        return None
+
+
 def parse(linktype, data):
     """Returns (src, dst, proto, sport, dport, tcp_flags, payload_start, payload_end, smac) or None."""
     smac = None
