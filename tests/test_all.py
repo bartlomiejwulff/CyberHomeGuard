@@ -1258,8 +1258,9 @@ class FritzBox(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("packet acceleration inactive", text)
 
-    def checked(self, arrived):
-        """FRITZ!Box module whose self check sees `arrived` of 10 MB (None: the test server cannot be reached)."""
+    def checked(self, arrived, until=100):
+        """FRITZ!Box module whose self check sees `arrived` of 10 MB, the last of it at `until` % of the download's
+        duration (None: the test server cannot be reached)."""
         app = make(self.cfg)
         m, sent = app.modules[0], []
         app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
@@ -1268,8 +1269,9 @@ class FritzBox(unittest.TestCase):
         def download(engine):
             if arrived is None:
                 raise OSError("unreachable")
-            engine.stats["watched"] = arrived
-            return 10_000_000
+            start = time.time() - 4
+            engine.stats["watched"], engine.watch_last, engine.lag = arrived, start + 4 * until / 100, 0
+            return start, start + 4, 10_000_000
         m.download = download
         return app, m, sent
 
@@ -1281,7 +1283,7 @@ class FritzBox(unittest.TestCase):
             m._check_coverage()
 
     def test_self_check_finds_packet_acceleration(self):
-        app, m, sent = self.checked(1_200_000)
+        app, m, sent = self.checked(1_200_000, until=5)  # the start of the connection, then nothing more
         self.low_coverage(app, m)
         self.assertEqual((m.check, m.check_pct), ("on", 12))
         self.assertEqual([s for s, _ in sent], ["FRITZ!Box: Paketbeschleunigung ist an"])  # no second mail about it
@@ -1293,6 +1295,19 @@ class FritzBox(unittest.TestCase):
         self.low_coverage(app, m)
         self.assertEqual((m.check, m.coverage, sent), ("ok", 4, []))  # VPN, guest network: no mail
         self.assertIn("Mitschnitt geprüft", de_ref(m.status))
+
+    def test_lost_packets_are_no_packet_acceleration(self):
+        # Reported from a 7530 with acceleration off: only part of a fast download arrived, but until its end
+        app, m, sent = self.checked(1_500_000, until=98)
+        self.low_coverage(app, m)
+        self.assertEqual((m.check, m.check_pct), ("lossy", 15))
+        self.assertNotIn("FRITZ!Box: Paketbeschleunigung ist an", [s for s, _ in sent])
+
+    def test_self_check_without_any_packet_gives_no_verdict(self):
+        app, m, sent = self.checked(0)
+        m._check_due = 0
+        m._run_check()
+        self.assertIsNone(m.check)
 
     def test_self_check_lossy(self):
         app, m, sent = self.checked(6_000_000)

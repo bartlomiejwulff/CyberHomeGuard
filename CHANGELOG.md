@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.1
+- Fix: the self check reported packet acceleration although it was off. A fast test download is more than small boxes can copy into the capture, so part of it went missing. The download is now slowed down and goes over IPv4, and "packet acceleration" is only reported if the capture saw the start of the connection and then nothing more. Packets missing all along mean the box cannot keep up (hint on `snaplen`).
+
 ## 0.7.0
 - The note about an incomplete capture is shorter and says plainly that monitoring continues; VPN and guest network are the usual harmless causes, packet acceleration only when the value drops after a restart of the box.
 - Self check of the capture: after the start, after every restart of the box and when traffic is missing, CyberHomeGuard downloads 10 MB itself and counts how much arrives in the capture. Packet acceleration is now detected for sure (mail and note); low coverage from VPN or guest network no longer gives a note. `self_check = false` turns it off.
