@@ -588,6 +588,7 @@
  "ui.no_end": "ohne Enddatum",
  "ui.no_history": "Für diesen Zeitraum liegt kein Verlauf vor. Er wird drei Tage aufbewahrt.",
  "ui.no_longer_reported": "Wird nicht mehr gemeldet",
+ "ui.no_mail": "Mail ist noch nicht eingerichtet, Alarme siehst du deshalb nur hier. Einrichten: auf dem Rechner mit CyberHomeGuard cyberhomeguard config aufrufen, unter [module.mail] enabled = true setzen und den Mailserver eintragen.",
  "ui.no_match": "Kein Gerät passt zur Suche.",
  "ui.no_modules": "Keine Module eingerichtet.",
  "ui.no_open_alerts": "Keine offenen Alarme.",

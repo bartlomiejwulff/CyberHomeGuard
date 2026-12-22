@@ -319,6 +319,7 @@ const views = {
       s.check === "on" ? h("div.notice", {}, T("fb.accel_on"))
         : s.check !== "ok" && s.coverage !== null && s.coverage < 60 && h("div.notice", {}, T("ui.low_coverage", { n: s.coverage }) + " " + s.coverage_why),
       s.learning_days > 0 && h("div.notice.calm", {}, T("ui.learning_phase", { n: s.learning_days })),
+      source && !s.modules.some(m => m.name === "mail" || m.name === "webhook") && h("div.notice.calm", {}, T("ui.no_mail")),
       s.lag > 30 && h("div.notice", {}, T("ui.lagging", { n: nf(s.lag, 0) })),
       h("div.tiles", {},
         h("div.tile", {}, h("span.small", {}, T("ui.sent")), h("b", {}, bytes(d.up)), h("span.small.muted", {}, delta(d.up, d.up_prev))),

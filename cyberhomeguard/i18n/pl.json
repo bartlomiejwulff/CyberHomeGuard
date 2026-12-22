@@ -588,6 +588,7 @@
  "ui.no_end": "bez daty końca",
  "ui.no_history": "Brak historii dla tego okresu. Jest przechowywana przez trzy dni.",
  "ui.no_longer_reported": "Nie będzie już zgłaszane",
+ "ui.no_mail": "E-mail nie jest jeszcze skonfigurowany, więc alarmy widać tylko tutaj. Konfiguracja: na komputerze z CyberHomeGuard uruchom cyberhomeguard config, w [module.mail] ustaw enabled = true i wpisz serwer poczty.",
  "ui.no_match": "Żadne urządzenie nie pasuje do wyszukiwania.",
  "ui.no_modules": "Brak skonfigurowanych modułów.",
  "ui.no_open_alerts": "Brak otwartych alarmów.",

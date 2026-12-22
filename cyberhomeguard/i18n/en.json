@@ -588,6 +588,7 @@
  "ui.no_end": "without end date",
  "ui.no_history": "No history for this period. It is kept for three days.",
  "ui.no_longer_reported": "No longer reported",
+ "ui.no_mail": "E-mail is not set up yet, so alerts only show up here. To set it up: run cyberhomeguard config on the computer CyberHomeGuard runs on, set enabled = true under [module.mail] and enter the mail server.",
  "ui.no_match": "No device matches the search.",
  "ui.no_modules": "No modules configured.",
  "ui.no_open_alerts": "No open alerts.",

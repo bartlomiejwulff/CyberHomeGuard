@@ -5,6 +5,7 @@
 - The note about an incomplete capture is shorter and says plainly that monitoring continues; VPN and guest network are the usual harmless causes, packet acceleration only when the value drops after a restart of the box.
 - Self check of the capture: after the start, after every restart of the box and when traffic is missing, CyberHomeGuard downloads 10 MB itself and counts how much arrives in the capture. Packet acceleration is now detected for sure (mail and note); low coverage from VPN or guest network no longer gives a note. `self_check = false` turns it off.
 - Overview: note during the learning phase of the installation with the days left.
+- Overview: note when no mail (or webhook) is set up, so alerts would only show up in the interface.
 - README: what hardware is enough (Raspberry Pi 4/5, mini PC, existing server; LAN cable recommended) and a step-by-step guide for the Raspberry Pi.
 
 ## 0.6.0
