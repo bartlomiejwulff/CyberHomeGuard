@@ -1,5 +1,5 @@
-# CyberHomeGuard: basic settings. Mode, rules and devices are set in the web interface.
-# After changes: systemctl restart cyberhomeguard   (or simply: cyberhomeguard config)
+# CyberHomeGuard: basic settings. Most of them can also be set in the web interface (System > Settings);
+# what is set there overrides this file. After changes: systemctl restart cyberhomeguard  (or: cyberhomeguard config)
 
 [general]
 language = "en"            # en, de or pl: language of mails and reports (the web interface has its own choice)

@@ -62,11 +62,27 @@ TXT
     exit 0
   fi
   if systemctl is-active --quiet cyberhomeguard; then systemctl restart cyberhomeguard; echo "Updated and restarted."; exit 0; fi
+  code=$(/usr/local/bin/cyberhomeguard setup-code)
+  systemctl enable --now cyberhomeguard
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+  case "$code" in
+    [0-9]*) ;;
+    *) echo "Installed and running: http://${ip:-<IP>}:8090"; exit 0 ;;
+  esac
+  cat <<TXT
+
+Installed and running. Finish the setup in your browser:
+
+  1. Open  http://${ip:-<IP of this computer>}:8090
+  2. Enter the setup code  ${code}
+  3. The assistant guides you through password, FRITZ!Box and mail.
+
+Lost the code? Show it again with: cyberhomeguard setup-code
+TXT
+  exit 0
 fi
 cat <<'TXT'
-Installed. Next steps:
-  1. nano /etc/cyberhomeguard/config.toml        enter credentials (later: cyberhomeguard config)
-  2. cyberhomeguard test-fritzbox                check what your FRITZ!Box delivers
-  3. cyberhomeguard password                     set the password for the web interface
-  4. systemctl enable --now cyberhomeguard       start, then open http://<IP>:8090
+Installed. Without systemd, start it yourself:
+  cyberhomeguard setup-code                      code for the setup in the browser
+  cyberhomeguard start                           then open http://<IP>:8090
 TXT

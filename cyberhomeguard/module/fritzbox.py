@@ -22,7 +22,8 @@ WAN = "urn:dslforum-org:service:WANCommonInterfaceConfig:1"
 INFO = "urn:dslforum-org:service:DeviceInfo:1"
 CHECK_HOST, CHECK_BYTES = "speed.cloudflare.com", 10_000_000  # self check of the capture
 CHECK_AFTER_START, CHECK_AFTER_RESTART, CHECK_EVERY = 120, 300, 6 * 3600
-ACCEL_BELOW, COMPLETE_FROM = 50, 85  # percent of the test download that must show up in the capture
+CHECK_RATE = 3_000_000  # bytes per second: slow enough for the capture of small boxes, the test takes about 4 s
+ACCEL_BELOW, COMPLETE_FROM = 20, 85  # percent of the test download that shows up in the capture
 
 
 FALLBACK = "3-0"  # shows smaller volumes in tests, but the same devices and targets
@@ -329,50 +330,71 @@ class FritzBox(Module):
                 or not (self.running and self.active == self.interface)):
             return
         self._check_due, self._checked = None, time.time()
-        pct = self.self_check()
-        if pct is None:
+        verdict, pct = self.self_check()
+        if verdict is None:
             return
-        before, self.check_pct = self.check, pct
-        self.check = "on" if pct < ACCEL_BELOW else "lossy" if pct < COMPLETE_FROM else "ok"
-        self.log.info("self check: %d %% of a test download arrived in the capture (%s)", pct, self.check)
-        if self.check == "on" and before != "on":
+        before, self.check, self.check_pct = self.check, verdict, pct
+        if verdict == "on" and before != "on":
             self.app.message(ref("fb.accel_subject"), ref("fb.accel_on"))
         self._state(self.capture_state)
 
     def self_check(self):
-        """Downloads 10 MB itself and counts how much of it shows up in the capture. Packet acceleration lets most of
-        a connection pass the capture; VPN, guest network and the box's own traffic play no part here.
-        Returns the percentage or None."""
+        """Downloads 10 MB itself and counts how much of it shows up in the capture. Returns (verdict, percent):
+        "ok" = complete; "on" = packet acceleration: the capture only sees the start of the connection, then nothing;
+        "lossy" = packets are missing all along, the box cannot keep up; None = no verdict possible.
+        VPN, guest network and the box's own traffic play no part, only this one download counts."""
         e = self.app.engine
         try:
-            got = self.download(e)
+            start, end, got = self.download(e)
             self.stopping.wait(self.check_wait)  # the capture arrives with a delay
-            seen = e.stats["watched"]
+            seen, last = e.stats["watched"], e.watch_last - e.lag
         except (OSError, ssl.SSLError, http.client.HTTPException) as x:
             self.log.info("self check not possible: %s", x)
-            return None
+            return None, None
         finally:
             e.watch = set()
-        return min(100, round(100 * seen / got)) if got else None
+        if not got:
+            return None, None
+        pct = min(100, round(100 * seen / got))
+        until = max(0, min(100, round(100 * (last - start) / max(end - start, .001)))) if seen else 0
+        if pct >= COMPLETE_FROM:
+            verdict = "ok"
+        elif not seen:
+            verdict = None  # not even the start: that is not packet acceleration (e.g. capture of another network)
+        elif pct < ACCEL_BELOW and until < 50:
+            verdict = "on"  # start seen, then nothing more: the rest went past the capture
+        else:
+            verdict = "lossy"
+        self.log.info("self check: %d %% of a test download arrived in the capture, the last part at %d %% of its "
+                      "duration (%s)", pct, until, verdict or "no verdict")
+        return verdict, pct
 
     @staticmethod
-    def download(engine):
-        c = http.client.HTTPSConnection(CHECK_HOST, timeout=30, context=ssl.create_default_context())
+    def download(engine, rate=CHECK_RATE):
+        """Test download over IPv4 (always assignable in the home network), slowed down so that a box that simply
+        cannot copy fast enough is not mistaken for packet acceleration. Returns (start, end, bytes)."""
+        ip = socket.getaddrinfo(CHECK_HOST, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+        raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)  # small window: the sender follows our pace
+        raw.settimeout(30)
+        with engine.lock:
+            engine.watch, engine.watch_last, engine.stats["watched"] = {socket.inet_aton(ip)}, 0, 0
+        c = http.client.HTTPSConnection(CHECK_HOST, timeout=30)
         try:
-            c.connect()
-            peer = c.sock.getpeername()[0]
-            with engine.lock:
-                engine.watch = {socket.inet_pton(socket.AF_INET6 if ":" in peer else socket.AF_INET, peer)}
-                engine.stats["watched"] = 0
+            raw.connect((ip, 443))
+            c.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=CHECK_HOST)
+            start = time.time()
             c.request("GET", f"/__down?bytes={CHECK_BYTES}", headers={"User-Agent": "cyberhomeguard-check"})
             r, got = c.getresponse(), 0
-            while chunk := r.read(65536):
+            while chunk := r.read(16384):
                 got += len(chunk)
+                time.sleep(len(chunk) / rate)
             if r.status != 200:
                 raise OSError(f"test server answers with {r.status}")
-            return got
+            return start, time.time(), got
         finally:
             c.close()
+            raw.close()
 
     def _capture_loop(self):
         wait, stage, stopped_at, ended_at = 5, 0, 0, 0

@@ -159,3 +159,10 @@ dialog h2{font-size:1.15rem;margin-bottom:8px} dialog p{margin-bottom:14px} dial
 .kv{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
 .kv>span:last-child{text-align:right}
 .notice.calm{border-left-color:var(--brand)}
+.steps{display:flex;flex-wrap:wrap;gap:6px 14px;list-style:none;padding:0;margin:0 0 16px;counter-reset:st}
+.steps li{counter-increment:st;color:var(--soft)}.steps li::before{content:counter(st) ". "}
+.steps li.on{color:var(--ink);font-weight:600}
+details.cfg{border-top:1px solid var(--line);padding:10px 0}details.cfg>summary{cursor:pointer;font-weight:600}
+details.cfg[open]>summary{margin-bottom:10px}
+pre.out{white-space:pre-wrap;word-break:break-word;font-size:12px;background:var(--page);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:340px;overflow:auto}
+.ok{color:var(--good)}

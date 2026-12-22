@@ -1258,8 +1258,9 @@ class FritzBox(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("packet acceleration inactive", text)
 
-    def checked(self, arrived):
-        """FRITZ!Box module whose self check sees `arrived` of 10 MB (None: the test server cannot be reached)."""
+    def checked(self, arrived, until=100):
+        """FRITZ!Box module whose self check sees `arrived` of 10 MB, the last of it at `until` % of the download's
+        duration (None: the test server cannot be reached)."""
         app = make(self.cfg)
         m, sent = app.modules[0], []
         app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
@@ -1268,8 +1269,9 @@ class FritzBox(unittest.TestCase):
         def download(engine):
             if arrived is None:
                 raise OSError("unreachable")
-            engine.stats["watched"] = arrived
-            return 10_000_000
+            start = time.time() - 4
+            engine.stats["watched"], engine.watch_last, engine.lag = arrived, start + 4 * until / 100, 0
+            return start, start + 4, 10_000_000
         m.download = download
         return app, m, sent
 
@@ -1281,7 +1283,7 @@ class FritzBox(unittest.TestCase):
             m._check_coverage()
 
     def test_self_check_finds_packet_acceleration(self):
-        app, m, sent = self.checked(1_200_000)
+        app, m, sent = self.checked(1_200_000, until=5)  # the start of the connection, then nothing more
         self.low_coverage(app, m)
         self.assertEqual((m.check, m.check_pct), ("on", 12))
         self.assertEqual([s for s, _ in sent], ["FRITZ!Box: Paketbeschleunigung ist an"])  # no second mail about it
@@ -1293,6 +1295,26 @@ class FritzBox(unittest.TestCase):
         self.low_coverage(app, m)
         self.assertEqual((m.check, m.coverage, sent), ("ok", 4, []))  # VPN, guest network: no mail
         self.assertIn("Mitschnitt geprüft", de_ref(m.status))
+
+    def test_lost_packets_are_no_packet_acceleration(self):
+        # Reported from a 7530 with acceleration off: only part of a fast download arrived, but until its end
+        app, m, sent = self.checked(1_500_000, until=98)
+        self.low_coverage(app, m)
+        self.assertEqual((m.check, m.check_pct), ("lossy", 15))
+        self.assertNotIn("FRITZ!Box: Paketbeschleunigung ist an", [s for s, _ in sent])
+
+    def test_self_check_without_any_packet_gives_no_verdict(self):
+        app, m, sent = self.checked(0)
+        m._check_due = 0
+        m._run_check()
+        self.assertIsNone(m.check)
+
+    def test_self_check_download_is_throttled_ipv4(self):
+        from cyberhomeguard.module.fritzbox import FritzBox
+        import inspect
+        src = inspect.getsource(FritzBox.download)
+        self.assertIn("AF_INET, socket.SOCK_STREAM", src)
+        self.assertIn("SO_RCVBUF", src)
 
     def test_self_check_lossy(self):
         app, m, sent = self.checked(6_000_000)
@@ -1332,6 +1354,138 @@ class FritzBox(unittest.TestCase):
         app.engine.stats["unassigned"] += 150_000_000
         m._check_coverage()
         self.assertIn("Weitere 75 % lassen sich keinem Gerät zuordnen", de_ref(m.coverage_why))
+
+
+class Setup(unittest.TestCase):
+    """First setup in the browser and settings from the web interface."""
+    def setUp(self):
+        from cyberhomeguard.web import Server
+        self.fritz = mocks.serve(mocks.Fritz, password="geheim€ä", disallow={}, hold=threading.Event(), stream=b"",
+                                 wan={"Received": 0, "Sent": 0})
+        self.app = make()
+        self.restarts = []
+        self.app.restart_hook = lambda: self.restarts.append(1)
+        self.srv = Server(self.app)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.op = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.fritz.hold.set()
+        self.fritz.shutdown()
+
+    def req(self, *a, **k):
+        return Web.req(self, *a, **k)
+
+    def set_up(self):
+        from cyberhomeguard.web import setup_code
+        return self.req("/api/setup", {"code": setup_code(self.app), "password": "ein-gutes-passwort", "language": "de"})
+
+    def test_first_setup_with_the_code(self):
+        from cyberhomeguard.web import setup_code
+        self.assertEqual(self.req("/api/status"), (401, {"error": "Bitte anmelden", "configured": False}))
+        code = setup_code(self.app)
+        self.assertRegex(code, r"^\d{4}-\d{4}$")
+        self.assertEqual(setup_code(self.app), code)  # stays the same until used
+        self.assertEqual(self.req("/api/setup", {"code": "0000-0000", "password": "ein-gutes-passwort"})[0], 403)
+        self.assertEqual(self.req("/api/setup", {"code": code, "password": "kurz"})[0], 400)
+        self.assertEqual(self.req("/api/setup", {"code": code.replace("-", " "), "password": "ein-gutes-passwort",
+                                                 "language": "de"})[0], 200)
+        code_now, status = self.req("/api/status")
+        self.assertEqual((code_now, status["setup"]), (200, "running"))
+        self.assertEqual((self.app.lang, self.app.store.get("config")), ("de", {"general.language": "de"}))
+        self.assertIsNone(setup_code(self.app))
+        self.assertEqual(self.req("/api/setup", {"code": code, "password": "noch-ein-passwort"})[0], 409)
+        self.assertEqual(self.req("/api/setupdone", {})[0], 200)
+        self.assertEqual(self.req("/api/status")[1]["setup"], "done")
+
+    def test_setup_code_is_not_guessable_quickly(self):
+        codes = [self.req("/api/setup", {"code": f"{i:08d}", "password": "ein-gutes-passwort"})[0] for i in range(7)]
+        self.assertEqual(codes[-1], 429)
+
+    def test_settings_are_saved_and_secrets_stay_hidden(self):
+        self.set_up()
+        port = self.fritz.server_address[1]
+        values = {"module.fritzbox.host": f"127.0.0.1:{port}", "module.fritzbox.user": "u",
+                  "module.fritzbox.password": "geheim€ä", "module.mail.enabled": True, "module.mail.port": 465}
+        self.assertEqual(self.req("/api/config", {"values": values}), (200, {"restart": True}))
+        self.assertEqual(self.restarts, [1])
+        cfg = self.req("/api/config")[1]
+        field = {f["path"]: f for sec in cfg["sections"] for f in sec["fields"]}
+        self.assertEqual(field["module.fritzbox.password"], {"path": "module.fritzbox.password", "type": "secret",
+                                                            "value": "", "set": True})
+        self.assertEqual((field["module.mail.port"]["value"], field["module.mail.enabled"]["value"]), (465, True))
+        self.assertNotIn("geheim", json.dumps(cfg))
+        # an empty password field keeps the password
+        self.req("/api/config", {"values": {"module.fritzbox.password": "", "module.fritzbox.user": "u2"}})
+        overlay = self.app.store.get("config")
+        self.assertEqual((overlay["module.fritzbox.password"], overlay["module.fritzbox.user"]), ("geheim€ä", "u2"))
+        # after the restart the new settings count, on top of config.toml
+        app = App(self.app.file_cfg, ":memory:")
+        app.store.set("config", overlay)
+        merged = config.apply_overlay(self.app.file_cfg, overlay)
+        self.assertEqual((merged["module"]["fritzbox"]["user"], merged["module"]["mail"]["port"]), ("u2", 465))
+        for bad in ({"module.mail.port": 0}, {"module.mail.port": "587"}, {"general.report": "hourly"},
+                    {"module.fritzbox.host": "a\nb"}, {"general.data_dir": "/tmp"}, {}):
+            self.assertEqual(self.req("/api/config", {"values": bad})[0], 400, bad)
+
+    def test_overlay_applies_when_starting(self):
+        cfg = copy.deepcopy(config.DEFAULTS)
+        cfg["general"].update(data_dir=tempfile.mkdtemp(), report="off")
+        cfg["module"]["mail"] = {"enabled": False, "server": "alt", "from": "a@b", "to": "c@d", "password_file": "/x"}
+        db = cfg["general"]["data_dir"] + "/t.db"
+        App(cfg, db).store.set("config", {"module.mail.enabled": True, "module.mail.server": "neu",
+                                          "module.mail.password": "pw", "general.report": "daily"})
+        app = App(cfg, db)
+        mail = app.cfg["module"]["mail"]
+        self.assertEqual((mail["enabled"], mail["server"], mail["password"], "password_file" in mail),
+                         (True, "neu", "pw", False))
+        self.assertEqual(app.cfg["general"]["report"], "daily")
+        self.assertEqual([m.name for m in app.modules if m.name == "mail"], ["mail"])
+        self.assertEqual(cfg["module"]["mail"]["server"], "alt")  # config.toml itself stays as it is
+
+    def test_check_the_fritzbox_and_send_a_test_mail(self):
+        self.set_up()
+        port = self.fritz.server_address[1]
+        self.app.cfg["module"]["fritzbox"] = {"tr064_port": port}
+        ok = self.req("/api/fritzcheck", {"values": {"module.fritzbox.host": f"127.0.0.1:{port}",
+                                                     "module.fritzbox.user": "u", "module.fritzbox.password": "geheim€ä"}})
+        self.assertEqual(ok, (200, {"model": "FRITZ!Box Test", "version": "8.50", "devices": 1}))
+        self.app.cfg["module"]["fritzbox"] = {"host": f"127.0.0.1:{port}", "tr064_port": port}
+        code, err = self.req("/api/fritzcheck", {"values": {"module.fritzbox.user": "u",
+                                                            "module.fritzbox.password": "falsch"}})
+        self.assertEqual(code, 502)
+        self.assertIn("Keine Verbindung zur FRITZ!Box", err["error"])
+        smtp = mocks.Smtp()
+        mail = {"module.mail.server": "127.0.0.1", "module.mail.port": smtp.server_address[1],
+                "module.mail.encryption": "none", "module.mail.from": "chg@example.org", "module.mail.to": "ich@example.org"}
+        self.assertEqual(self.req("/api/testmail", {"values": mail})[0], 200)
+        self.assertIn(b"Testnachricht", smtp.mails[0])
+        self.assertEqual(self.req("/api/testmail", {"values": {"module.mail.server": "x"}})[0], 400)
+        smtp.shutdown()
+
+    def test_fritzbox_test_from_the_interface(self):
+        self.set_up()
+        lines = ["Login                  ok", 'Recommendation: interface = "1-lan"', "The capture is complete."]
+        release = threading.Event()
+
+        def run(cfg, out):
+            for line in lines[:2]:
+                out(line)
+            release.wait(5)
+            out(lines[2])
+            return 0
+        self.app.cfg["module"]["fritzbox"] = {"host": "x"}
+        self.app.fritztest_run, self.app.fritztest_pause = run, 0
+        state = self.req("/api/fritztest", {})[1]
+        self.assertTrue(state["running"])
+        wait(lambda: len(self.req("/api/config")[1]["fritztest"]["lines"]) == 2)
+        self.assertEqual(self.req("/api/fritztest", {})[1]["running"], True)  # no second test at the same time
+        release.set()
+        done = wait(lambda: (r := self.req("/api/config")[1]["fritztest"]) and not r["running"] and r)
+        self.assertEqual((done["code"], done["interface"], done["acceleration"]), (0, "1-lan", False))
+        self.assertEqual(self.restarts, [1])  # capture back on
 
 
 class Others(unittest.TestCase):
@@ -1565,6 +1719,8 @@ class Translations(unittest.TestCase):
         used |= set(re.findall(r'T\("((?:ui|type|finding|reason|answer|category|ev)\.[a-z_0-9]+)"', js))
         for r in rules.RULES:
             used |= {f"rule.{r}.title", f"rule.{r}.info", f"guide.{r}.meaning", f"guide.{r}.harmless", f"guide.{r}.step1"}
+        for sid, fields in config.EDITABLE:  # settings in the web interface
+            used |= {f"cfg.section.{sid}", *(f"cfg.{f[0]}" for f in fields), *(f"ui.step_{k}" for k in ("fritzbox", "test", "mail", "done"))}
         for c in playbook.COMMANDS:
             used.add(f"cmd.{c}")
         missing = sorted(k for k in used if k not in cat and not k.endswith(".") and k != "err.key")
