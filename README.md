@@ -1,6 +1,6 @@
 # CyberHomeGuard
 
-**[Deutsch](README.de.md)** · English
+**[Deutsch](README.de.md)** · English · **[Polski](README.pl.md)**
 
 Shows which device in your home network talks to where, when and how much, reports anything suspicious by mail and
 blocks on request. Made for the home network behind a FRITZ!Box: it runs *next to* the router, not in between. If
@@ -43,6 +43,9 @@ Devices marked “Never block” are never touched. There are never more than fi
    `cyberhomeguard test-fritzbox` takes about two minutes, its output contains no names, targets or credentials
    and ends with the matching capture interface. As a cross-check the test transfers about 175 MB to and from
    speed.cloudflare.com.
+
+For mails and reports in German or Polish, set `language = "de"` or `"pl"` under `[general]`; the language of the web
+interface is chosen in the interface itself.
 
 To update, run `install.sh` of the new version. To look first: `cyberhomeguard demo --port 8091` shows the interface
 with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.

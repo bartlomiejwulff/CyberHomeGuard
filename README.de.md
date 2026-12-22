@@ -1,6 +1,6 @@
 # CyberHomeGuard
 
-Deutsch · **[English](README.md)**
+Deutsch · **[English](README.md)** · **[Polski](README.pl.md)**
 
 Zeigt, welches Gerät im Heimnetz wann wohin wie viel funkt, meldet Auffälliges per Mail und sperrt auf Wunsch.
 Gemacht fürs Heimnetz hinter einer FRITZ!Box: läuft *neben* dem Router, nicht dazwischen. Fällt CyberHomeGuard aus,
@@ -13,6 +13,8 @@ Bedrohungslisten. Oberfläche auf Deutsch, Englisch und Polnisch.
   <img src="docs/overview.png" width="270" alt="Übersicht">
   <img src="docs/incident.png" width="270" alt="Vorfallseite">
 </p>
+
+*Screenshots der Demo mit erfundenen Daten (`cyberhomeguard demo`).*
 
 ## Die zwei Modi
 
@@ -38,26 +40,153 @@ Geräte mit „Nie sperren“ bleiben unangetastet. Mehr als fünf automatische 
        cd cyberhomeguard && sudo ./install.sh
 
 3. Den angezeigten vier Schritten folgen. Später genügt `cyberhomeguard config`: bearbeiten, prüfen, neu starten.
-   `cyberhomeguard test-fritzbox` nennt am Ende die passende Schnittstelle. Für Mails auf Deutsch
-   `language = "de"` unter `[general]` setzen; die Sprache der Oberfläche wählst du dort selbst.
+   `cyberhomeguard test-fritzbox` dauert etwa zwei Minuten. Die Ausgabe enthält keine Namen, Ziele oder Zugangsdaten
+   und nennt am Ende die passende Schnittstelle für den Mitschnitt. Zum Gegencheck überträgt der Test etwa 175 MB von
+   und zu speed.cloudflare.com.
 
-Zum Aktualisieren `install.sh` der neuen Version ausführen. Erst ansehen: `cyberhomeguard demo --port 8091`
-(Passwort: demo).
+Für Mails und Berichte auf Deutsch `language = "de"` unter `[general]` setzen; die Sprache der Oberfläche wählst du
+dort selbst.
+
+Zum Aktualisieren `install.sh` der neuen Version ausführen. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
+Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.
 
 **Von Heimwächter?** `install.sh` findet die alte Installation und übernimmt Konfiguration, Datenbank, Passwort und
-Belege. Die alte Installation wird angehalten, bleibt aber erhalten. Befehle heißen jetzt englisch:
-`password`, `check`, `stop-captures`; die Konfiguration hat englische Schlüssel (wird automatisch umgesetzt).
+Belege. Die alte Installation wird angehalten, bleibt aber erhalten, du kannst also zurück. Befehle heißen jetzt
+englisch (`password`, `check`, `stop-captures`), die Konfiguration hat englische Schlüssel und wird automatisch
+umgesetzt.
 
-Alles Weitere (Paketbeschleunigung, Prüfungen, Vorfälle, Module, Grenzen) steht ausführlich im
-[englischen README](README.md).
+### Paketbeschleunigung
+
+Viele FRITZ!Boxen leiten laufende Verbindungen per Paketbeschleunigung am Mitschnitt vorbei. CyberHomeGuard sieht dann
+zwar, wer mit wem spricht, aber kaum Mengen. Abhilfe: Hilfe und Info > FRITZ!Box-Support > Paketbeschleunigung
+deaktivieren. Das kostet Rechenleistung der Box und hält nur bis zu ihrem nächsten Neustart. CyberHomeGuard vergleicht
+den Mitschnitt laufend mit den Zählern der Box und meldet per Mail und in der Oberfläche, wenn wieder etwas fehlt.
+
+### Geschwindigkeit und belegte Schnittstellen
+
+Ein laufender Mitschnitt kann die FRITZ!Box bremsen, weil sie jedes Paket kopieren muss. `test-fritzbox` misst die
+Geschwindigkeit mit und ohne Mitschnitt. Oft hilfreich: `snaplen = 512` unter `[module.fritzbox]`; dann fehlen bei
+manchen Browsern die Zielnamen.
+
+Die Box erlaubt pro Schnittstelle nur einen Mitschnitt. Vor Test und Diagnose: `systemctl stop cyberhomeguard`. Ist die
+Schnittstelle belegt, beendet der Dienst den alten Mitschnitt selbst, notfalls alle auf der Box (höchstens alle
+15 Minuten), und weicht solange auf `3-0` aus (`fallback_interface = ""` schaltet das ab, wenn 3-0 auf deiner Box nicht
+funktioniert). Von Hand: `cyberhomeguard stop-captures`. Bricht der Mitschnitt aus einem anderen Grund ab, probiert
+`cyberhomeguard diagnose` (etwa vier Minuten) die Varianten nacheinander durch. Die Ausgabe enthält nur Zahlen.
+
+## Was geprüft wird
+
+**Bekannte Bedrohungen**, für alle Geräte und ohne Lernphase: Domains und IPs werden mit diesen Listen verglichen. Sie
+werden einmal täglich geladen, der Abgleich läuft lokal, niemand erfährt, was ihr ansurft.
+
+| Liste | Inhalt |
+|---|---|
+| HaGeZi Threat Intelligence Feeds ([github.com/hagezi/dns-blocklists](https://github.com/hagezi/dns-blocklists), GPL-3.0) | etwa 800.000 Domains, 37.000 IPs |
+| Spamhaus DROP (© The Spamhaus Project, [spamhaus.org/drop](https://www.spamhaus.org/drop/)) | Netze in der Hand von Kriminellen |
+| ThreatFox von abuse.ch, optional mit eigenem Schlüssel | C2-Server mit Port und Name der Schadsoftware |
+
+Abfragen, die ein Filter schon gesperrt hat (AdGuard, der eigene DNS oder jede Antwort, die ins Leere führt: 0.0.0.0,
+::, NXDOMAIN, REFUSED oder eine leere Antwort), lösen keinen Alarm aus, denn es kam kein Kontakt zustande. Sie werden
+unter Alarme > Gesperrte Bedrohungen gezählt. Ein Alarm kommt nur, wenn ein überwachtes Gerät (Fernseher, IoT, Kamera)
+es immer wieder versucht oder „Auch gesperrte Bedrohungen melden“ eingeschaltet ist. Eine echte Verbindung zu einer
+gelisteten Domain wird immer gemeldet, auch wenn die Abfrage gesperrt war. Neue Listen werden auch mit den
+gespeicherten Zielen der letzten Wochen abgeglichen.
+
+**Verhaltensanalyse**: In der Lernphase (14 Tage) lernt jedes Gerät sein Normalverhalten: Ziele, Ports, Adressen pro
+Stunde und Upload pro Stunde. Die Geräteseite zeigt es unter „Normalverhalten“, zusammen mit den Schwellen. Danach
+fällt auf:
+
+| Was | Wann |
+|---|---|
+| Scan | 30 Adressen auf demselben Port oder 20 Ports auf einer Adresse in 10 Minuten, und niemand antwortet (HTTPS ausgenommen) |
+| Passwortraten von außen | 60 angenommene Verbindungen derselben Internetadresse auf denselben Port in 10 Minuten |
+| Ungewöhnlich viele Ziele | das Dreifache des eigenen üblichen Maximums pro Stunde, mindestens 40 (vor 48 Stunden Verlauf: die feste Grenze) |
+| Ungewöhnlicher Upload | pro Stunde mehr als die Upload-Grenze und das Dreifache des Maximums der letzten zwei Wochen |
+| Upload an neues Ziel | 20 MB an einem Tag an ein Ziel, das das Gerät erst seit weniger als einer Woche kennt |
+| Neuer Port | ein ausgehender TCP-Port, den das Gerät nie genutzt hat (nicht 53, 80, 443, 853) |
+| Fester Rhythmus, Zufallsnamen, DNS-Tunnel | Kontakt wie ein Uhrwerk, viele fehlgeschlagene Abfragen, versteckte Daten in DNS-Namen |
+| Außerdem | Telnet oder Mailversand, neue Ziele, DNS-Umgehung, feste IPs ohne DNS |
+
+Scans, Passwortraten, Zufallsnamen und DNS-Tunnel gelten für jedes Gerät. Der Rest gilt für die Gerätearten, die
+unter System ausgewählt sind.
+
+**Inhalte**, nur für Fernseher, Smart Home und Kameras (auswählbar, nie für „unbekannt“; Handys und Computer brauchen die
+Zustimmung der Menschen, die sie nutzen):
+
+- unverschlüsselt gesendete Passwörter, Geräte-IDs, MAC-Adresse, Standort oder WLAN-Name
+- falsches Protokoll auf Standardports, z. B. kein TLS auf 443
+- Schadmuster im Klartext: Krypto-Mining, Wurmbefehle, SOCKS-Proxy, IRC, Android-Fernwartung (ADB)
+- Software-Signatur (JA4) von TLS-Verbindungen, TLS-Version, bei TLS 1.2 auch das Serverzertifikat
+- Software-Kennung und abgerufene Pfade bei HTTP, Kennungen darin werden durch * ersetzt
+
+Die Auswertung läuft im Arbeitsspeicher; gespeichert wird nur der Befund, nie Passwörter, Parameter oder Nutzdaten.
+Verschlüsseltes bleibt verschlossen. Ein Urteil gibt es nur, wenn der Anfang einer Verbindung lückenlos mitgeschnitten
+wurde (`snaplen = 1600`).
+
+Nicht erkannt werden: brandneue C2-Server, Schadcode hinter großen Cloud-Diensten, Angriffe zwischen Geräten im Heimnetz.
+
+## Vorfälle
+
+Was an einem Gerät kurz hintereinander auffällt, wird zu einem **Vorfall**; dieselbe Regel am selben Gerät kommt zum
+offenen Vorfall dazu. Gemailt wird nur der erste Alarm, danach nur ein schwererer. Die Vorfallseite (Link in der Mail)
+zeigt:
+
+- **Einordnung** je Regel: was es bedeutet, wann es meist harmlos ist, was jetzt zu tun ist, Befehle zum Kopieren
+- **Meldungen** mit jedem Ereignis: Richtung (sicher oder vermutet), Ports, Protokoll, Menge, ob angenommen wurde
+- **Gegenstellen**: Reverse-DNS-Name, Netzbetreiber (ASN) und Land, Liste, andere Geräte mit derselben Gegenstelle,
+  Links zu AbuseIPDB, Shodan, VirusTotal, URLhaus, ThreatFox (öffnest nur du)
+- **Zeitachse**: der gesamte Verkehr des Geräts zehn Minuten davor und danach, Treffer markiert
+- **Beleg**: bei Treffern auf Bedrohungslisten die Paketköpfe der Verbindung als pcap für Wireshark, ohne Inhalt
+- **Bewertung** (offen, harmlos, bestätigt) und eine Notiz
+
+Netzbetreiber und Land kommen aus der Datenbank von [iptoasn.com](https://iptoasn.com), täglich mit den Listen geladen
+(etwa 7 MB, `asn = false` schaltet das ab).
+
+## Module
+
+| Modul | Aufgabe | Nötig? |
+|---|---|---|
+| fritzbox | Mitschnitt, Geräteliste, ganze Geräte sperren | eine Datenquelle ist Pflicht |
+| interface | Mitschnitt am Mirror-Port eines Switches | Alternative |
+| dns | eigener DNS-Server: Abfragen sehen, Domains je Gerät sperren, Sperrlisten | optional |
+| adguard | dasselbe über ein vorhandenes AdGuard Home | optional |
+| threats | Bedrohungslisten laden, auch ohne Eintrag aktiv | optional |
+| mail | Alarme und Berichte | optional |
+| webhook | Alarme als JSON, z. B. für Home Assistant | optional |
+
+Einzelne Domains sperren geht nur mit `dns` oder `adguard`. Eigene Module: von `cyberhomeguard.module.Module` ableiten
+und mit `[module.name]` und `class = "paket.datei:Klasse"` einbinden.
+
+## Was es nicht kann
+
+- Verschlüsselte Inhalte lesen. Sichtbar sind dort Ziel, Menge, Zeit und die Software-Signatur.
+- Ziele benennen, die ihren Namen verstecken (Encrypted Client Hello).
+- Einzelne IP-Adressen sperren. Dafür müsste CyberHomeGuard das Gateway sein.
+- Verkehr zwischen Geräten im Heimnetz beurteilen.
+- Geräte zuverlässig erkennen, die ihre MAC-Adresse wechseln.
+
+Der Mitschnitt nutzt eine Diagnosefunktion der FRITZ!Box ohne offizielle Schnittstelle. Ein Update kann sie ändern.
 
 ## Datenschutz
 
-Gespeichert werden Gerät, Ziel, Menge, Zeit, Befunde und als Beleg Paketköpfe, keine Nutzdaten. Trotzdem lässt sich
-daraus der Alltag aller im Haushalt ablesen. Mitbewohner sollten davon wissen und zustimmen, Gäste gehören ins
-Gastnetz. Die Oberfläche gehört nicht ins Internet; von außen nur per VPN.
+Gespeichert werden Gerät, Ziel, Menge, Zeit, die Befunde oben und als Beleg Paketköpfe, keine Nutzdaten. Trotzdem lässt
+sich daraus der Alltag aller im Haushalt ablesen. Mitbewohner sollten davon wissen und zustimmen, Gäste gehören ins
+Gastnetz. Die Oberfläche spricht HTTP und gehört nicht ins Internet; von außen nur per VPN. Das Überwachen fremder
+Geräte kann je nach Land rechtlich eingeschränkt sein.
+
+## Entwicklung
+
+    python3 -m unittest          # Tests, ohne Netz
+    python3 -m cyberhomeguard demo
+
+Die Übersetzungen liegen in `cyberhomeguard/i18n/{en,de,pl}.json`; alle drei brauchen dieselben Schlüssel und
+Platzhalter (die Tests prüfen das). Beiträge sind willkommen, siehe [CONTRIBUTING.md](CONTRIBUTING.md).
+Sicherheitslücken: siehe [SECURITY.md](SECURITY.md).
 
 ## Lizenz
 
 Copyright © 2026 Bartlomiej Wulff. Lizenziert unter der [GNU General Public License v3.0](LICENSE).
-Unabhängiges Projekt, nicht verbunden mit AVM. FRITZ!Box ist eine Marke der AVM GmbH.
+
+CyberHomeGuard ist ein unabhängiges Projekt und nicht mit AVM verbunden. FRITZ!Box ist eine Marke der AVM GmbH. Die
+Bedrohungslisten stellen ihre Betreiber unter eigenen Bedingungen bereit; sie werden zur Laufzeit geladen und nicht mit
+diesem Projekt verteilt.
