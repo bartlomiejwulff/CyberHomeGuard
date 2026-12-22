@@ -7,6 +7,7 @@ import logging
 import time
 
 from .i18n import msg
+from .store import local_day
 from .names import DOH_HOSTS, RESOLVER_IPS, TRACKERS, base_domain, is_ip_label, matches
 
 log = logging.getLogger("rules")
@@ -37,19 +38,30 @@ RULES = {
     "upload": _R("warning", "report", "device", True),
     "new_target": _R("notice", "report", "target", False),
     "ip_without_dns": _R("notice", "report", "device", False),
+    "scan": _R("warning", "report", "device", True),
+    "password_guessing": _R("warning", "report", "device", True),
+    "upload_new_target": _R("warning", "report", "target", True),
+    "new_port": _R("notice", "report", "device", False),
 }
 LEVELS = ("critical", "warning", "notice", "info")
 RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 DEFAULTS = {"categories": ["tv", "iot", "camera", "unknown"], "upload_min_mb": 50, "upload_factor": 3,
             "max_targets": 150, "evidence": True, "report_blocked": False, "content_categories": ["tv", "iot", "camera"],
-            "block_minutes": 60}
+            "block_minutes": 60, "new_target_upload_mb": 20}
 BLOCKED_PER_DAY, BLOCKED_DOMAINS = 30, 3  # from here on, blocked attempts by a watched device are worth a notice
+# Normal behaviour: a device's own usual number of addresses per hour counts once it has this many hours of history.
+# From then on an alert comes at TARGET_FACTOR times its usual maximum, but not below TARGET_FLOOR.
+HISTORY_HOURS, TARGET_FACTOR, TARGET_FLOOR = 48, 3, 40
+PORTS_LEARN = 7 * 86400  # devices that already existed before ports were recorded learn their ports this long
+QUIET_PORTS = {53, 80, 443, 853}
+BROWSED = {80, 8080}  # for computers and phones, unanswered web ports are no scan  # new use of these is no news (DNS has its own rule)
 
 
 class Rules:
     def __init__(self, store, policy, trackers=()):
         self.store, self.policy = store, policy
         self.trackers = TRACKERS | {t.lower() for t in trackers}
+        self.sent = {}  # (device, target, day) -> bytes at the last alert about uploads to a new target
 
     def settings(self):
         rules = self.store.get("rules", {})
@@ -151,7 +163,25 @@ class Rules:
             if rule == "beacon" and info["name"]:
                 self.store.x("INSERT INTO rhythm VALUES(?,?,?,?) ON CONFLICT(device_id,domain) DO UPDATE SET "
                              "seconds=excluded.seconds, last_seen=excluded.last_seen", d["id"], target, info["interval"], now)
-            if rule == "dns_tunnel":
+            if rule == "many_targets":
+                self.store.x("INSERT INTO traffic(hour,device_id,remotes) VALUES(?,?,?) ON CONFLICT(hour,device_id) "
+                             "DO UPDATE SET remotes=max(remotes,excluded.remotes)", int(now // 3600), d["id"], info["count"])
+            if rule == "port":
+                self._port(d, info["port"], target, watched, now, rules)
+            elif rule == "scan":
+                if self.policy.is_blocked(d["id"], None):
+                    continue  # cut off by us: whatever it tries stays unanswered
+                if info.get("port") in BROWSED and not watched:
+                    continue  # browsers and crawlers run into dead web servers; devices with a fixed purpose do not
+                if "hosts" in info:
+                    text = msg("alert.scan_hosts", n=info["hosts"], port=info["port"], examples=info["examples"])
+                else:
+                    text = msg("alert.scan_ports", n=info["ports"], target=target, examples=info["examples"])
+                self._alert(rule, d, target, text, now, rules, ev)
+            elif rule == "guessing":
+                self._alert("password_guessing", d, target, msg("alert.password_guessing", n=info["count"],
+                                                                 ip=info["ip"], port=info["port"]), now, rules, ev)
+            elif rule == "dns_tunnel":
                 self._alert(rule, d, target, msg("alert.dns_tunnel", n=info["count"], target=target, bytes=info["bytes"]),
                             now, rules, ev)
             elif rule == "random_names":
@@ -159,15 +189,40 @@ class Rules:
                             now, rules, ev)
             elif not watched:
                 continue
-            elif rule == "many_targets" and info["count"] > val["max_targets"]:
-                self._alert(rule, d, None, msg("alert.many_targets", n=info["count"]), now, rules, ev)
-            elif rule == "worm_port":
-                self._alert(rule, d, target, msg("alert.worm_port", target=target, port=info["port"],
-                                                 service=info["service"]), now, rules, ev)
+            elif rule == "many_targets":
+                usual = self.usual_targets(d["id"], now)
+                if usual is None and info["count"] > val["max_targets"]:
+                    self._alert(rule, d, None, msg("alert.many_targets", n=info["count"]), now, rules, ev)
+                elif usual is not None and info["count"] > max(TARGET_FLOOR, usual * TARGET_FACTOR):
+                    self._alert(rule, d, None, msg("alert.many_targets_usual", n=info["count"], usual=usual), now,
+                                rules, {**ev, "usual": usual})
+            elif rule == "worm_port":  # per port: a worm tries thousands of addresses, that is one finding
+                self._alert(rule, d, f"Port {info['port']}", msg("alert.worm_port", target=target, port=info["port"],
+                                                                 service=info["service"]), now, rules, ev)
             elif rule == "beacon" and self._unfamiliar(d, target, info["name"], dev_id in dns_ok):
                 s = info["interval"]
                 key, n = ("alert.beacon_s", round(s)) if s < 120 else ("alert.beacon_min", round(s / 60))
                 self._alert(rule, d, target, msg(key, n=n, target=target, port=info["port"]), now, rules, ev)
+
+    def usual_targets(self, dev_id, now):
+        """Most addresses per hour in the last two weeks; None while there is too little history."""
+        hour = int(now // 3600)
+        r = self.store.one("SELECT count(*) n, max(remotes) m FROM traffic WHERE device_id=? AND hour>=? AND hour<? "
+                           "AND remotes>0", dev_id, hour - 336, hour)
+        return r["m"] if r["n"] >= HISTORY_HOURS else None
+
+    def _port(self, d, port, host, watched, now, rules):
+        """A device's outgoing TCP ports. Devices of a fixed purpose use the same few; a new one can mean new code."""
+        if self.store.one("SELECT 1 FROM port WHERE device_id=? AND proto=6 AND port=?", d["id"], port):
+            self.store.x("UPDATE port SET last_seen=? WHERE device_id=? AND proto=6 AND port=?", now, d["id"], port)
+            return
+        self.store.x("INSERT INTO port VALUES(?,6,?,?,?)", d["id"], port, now, now)
+        since = self.store.get("ports_since")
+        if since is None:
+            self.store.set("ports_since", since := now)
+        if watched and now > max(d["learn_until"] or 0, since + PORTS_LEARN) and port not in QUIET_PORTS:
+            self._alert("new_port", d, f"Port {port}", msg("alert.new_port", port=port, target=host), now, rules,
+                        {"kind": "port", "port": port, "name": host})
 
     def insights(self, found, now):
         """Stores findings from the content and alerts where needed."""
@@ -236,6 +291,7 @@ class Rules:
                 self._event(d, e, known, watched, dev_id in dns_ok, now, rules)
             if watched and now > d["learn_until"]:
                 self._upload(d, now, val, rules)
+                self._upload_new_target(d, now, val, rules)
 
     def _event(self, d, e, known, watched, dns_ok, now, rules):
         if e.src == "blocked":
@@ -250,6 +306,8 @@ class Rules:
             self._alert("tracker", d, e.host, msg("alert.tracker", host=e.host), now, rules, ev)
             raised = True
 
+        if e.remote and not e.inbound and e.proto == 6 and not e.down:
+            return  # nobody answered: no contact with a target (attempts like these are counted as scans)
         if base in known:
             if d["strict"] and not known[base]:
                 self._strict(d, base, now, rules, ev)
@@ -281,6 +339,27 @@ class Rules:
         if cur > val["upload_min_mb"] * 1e6 and cur > usual * val["upload_factor"]:
             self._alert("upload", d, None, msg("alert.upload", sent=cur, previous=usual), now, rules,
                         {"kind": "volume", "sent_hour": cur, "previous_max": usual})
+
+    def _upload_new_target(self, d, now, val, rules):
+        """Much data to a target the device only knows since recently: what data theft looks like. A device's usual
+        uploads (camera to its cloud) hide this in the hourly total, per target it stands out."""
+        day, limit = local_day(now), val["new_target_upload_mb"] * 1e6
+        for r in self.store.q("SELECT host, up FROM target WHERE day=? AND device_id=? AND up>?", day, d["id"], limit):
+            if r["host"].startswith("~"):
+                continue
+            base, key = base_domain(r["host"]), (d["id"], base_domain(r["host"]), day)
+            if r["up"] < self.sent.get(key, 0) * 2:
+                continue  # already reported; again only when it doubles
+            b = self.store.one("SELECT first_seen FROM baseline WHERE device_id=? AND domain=?", d["id"], base)
+            if not b or b["first_seen"] <= d["learn_until"] or now - b["first_seen"] > 7 * 86400:
+                continue
+            if len(self.sent) > 5000:
+                self.sent.clear()
+            self.sent[key] = r["up"]
+            first = time.strftime("%Y-%m-%d %H:%M", time.localtime(b["first_seen"]))
+            self._alert("upload_new_target", d, base, msg("alert.upload_new_target", sent=r["up"], target=r["host"],
+                                                          first=first), now, rules,
+                        {"kind": "volume", "name": r["host"], "sent_today": r["up"], "first_seen": b["first_seen"]})
 
     def _alert(self, rule, dev, domain, text, now, rules=None, ev=None, extra=None):
         cfg = (rules or self.settings()[0])[rule]

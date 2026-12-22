@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .. import __version__, i18n, ipinfo, playbook
 from ..names import CATEGORIES, base_domain
 from ..policy import UI, PolicyError
-from ..rules import DEFAULTS, RANK, RULES
+from ..rules import DEFAULTS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR
 from ..store import day_start, local_day
 
 log = logging.getLogger("web")
@@ -76,6 +76,18 @@ def _is_ip(text):
 
 NAME = "coalesce(d.name,d.hostname,d.ip4,d.key)"
 SEVERITY = "min(CASE a.level WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END), "
+
+
+def fold_unanswered(targets):
+    """Addresses that never answered (scans, dead servers) as one line instead of hundreds."""
+    dead = [z for z in targets if _is_ip(z["domain"]) and not z["down"] and not z["dns"] and not z["threat"]]
+    if len(dead) < 5:
+        return targets
+    keep = [z for z in targets if z not in dead]
+    keep.append({"domain": f"~unanswered|{len(dead)}", "up": sum(z["up"] for z in dead), "down": 0,
+                 "conns": sum(z["conns"] for z in dead), "dns": 0, "blocked": 0, "tracker": False, "threat": None,
+                 "hosts": [z["domain"] for z in dead]})
+    return keep
 
 
 class Api:
@@ -204,7 +216,7 @@ class Api:
         allowed = {r["domain"]: r["allowed"] for r in self.store.q("SELECT domain, allowed FROM baseline "
                                                                    "WHERE device_id=?", dev_id)}
         blocks = {b["domain"]: b["id"] for b in self.app.policy.active() if b["device_id"] == dev_id}
-        targets = self.targets(first, dev_id)[:200]
+        targets = fold_unanswered(self.targets(first, dev_id))[:200]
         info = {}
         beat = {r["domain"]: r["seconds"] for r in self.store.q("SELECT * FROM rhythm WHERE device_id=?", dev_id)}
         for r in self.store.q("SELECT * FROM insight WHERE device_id=? ORDER BY last_seen DESC", dev_id):
@@ -213,11 +225,29 @@ class Api:
         d["content"] = (d["category"] in self.app.rules.settings()[1]["content_categories"]
                         and d["category"] != "unknown")
         for z in targets:
-            z["findings"], z["interval"], z["type"] = info.get(z["domain"], []), beat.get(z["domain"]), traffic_type(z)
+            z["findings"], z["interval"], z["type"] = (info.get(z["domain"], []), beat.get(z["domain"]),
+                                                    None if z["domain"].startswith("~") else traffic_type(z))
             z["allowed"], z["block"] = allowed.get(z["domain"]), blocks.get(z["domain"])
         rows = self.store.q("SELECT hour, up, down FROM traffic WHERE device_id=? AND hour>=?", dev_id, hour0)
+        d["profile"] = self.profile(d)
         return {"device": d, "targets": targets, "series": self.series(rows, days, first, hour0), "block": blocks.get(None),
                 "coverage_why": self.coverage_why(), "incidents": self.incidents("a.device_id=?", 8, dev_id)}
+
+    def profile(self, d):
+        """What is normal for the device, and from where on it stands out."""
+        now, rules = time.time(), self.app.rules
+        val, hour = rules.settings()[1], int(time.time() // 3600)
+        usual = rules.usual_targets(d["id"], now)
+        up = self.store.one("SELECT max(up) m FROM traffic WHERE device_id=? AND hour>=? AND hour<?", d["id"],
+                            hour - 336, hour)["m"] or 0
+        ports = [r["port"] for r in self.store.q("SELECT port FROM port WHERE device_id=? AND proto=6 "
+                                                 "ORDER BY first_seen LIMIT 40", d["id"])]
+        return {"watched": d["category"] in val["categories"] or bool(d["strict"]),
+                "learning": now < (d["learn_until"] or 0), "targets": usual,
+                "targets_limit": max(TARGET_FLOOR, usual * TARGET_FACTOR) if usual is not None else val["max_targets"],
+                "upload": up, "upload_limit": max(val["upload_min_mb"] * 1e6, up * val["upload_factor"]),
+                "ports": sorted(ports), "rhythms": self.store.one("SELECT count(*) n FROM rhythm WHERE device_id=?",
+                                                                  d["id"])["n"]}
 
     def alerts(self, where, limit, *args):
         rows = self.store.q(f"SELECT a.*, {NAME} device FROM alert a LEFT JOIN device d ON d.id=a.device_id "
@@ -287,11 +317,15 @@ class Api:
             evs = a["details"].get("events", [])
             last = evs[-1] if evs else {}
             if a["rule"] not in guides:
-                vals = {"ip": last.get("remote"), "port": last.get("remote_port"), "lport": last.get("local_port"),
+                k = last.get("kind")  # behaviour findings carry ip/port without being a connection
+                vals = {"ip": last.get("remote") or (last.get("ip") if k in ("guessing", "scan") else None),
+                        "port": last.get("remote_port") or (last.get("port") if k in ("scan", "port") else None),
+                        "lport": last.get("local_port") or (last.get("port") if k == "guessing" else None),
                         "name": a["domain"] if a["domain"] and not a["domain"].startswith("Port ") else last.get("name"),
                         "device": dev.get("display"), "device_ip": dev.get("ip4")}
                 guides[a["rule"]] = {"title": a["title"], **playbook.render(a["rule"], vals, self.lang)}
-            for x in [a["domain"]] + [e.get("remote") for e in evs]:
+            for x in [a["domain"]] + [e.get("remote") or (e.get("ip") if e.get("kind") in ("guessing", "scan") else None)
+                                      for e in evs]:
                 if x and " " not in x and len(indicators) < 8:
                     indicators.setdefault(x, None)
             for e in evs:  # findings may be labels

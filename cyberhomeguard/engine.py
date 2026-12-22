@@ -36,15 +36,16 @@ def _dns_blocked(old, blocked, ev):
 
 class Flow:
     """One connection. how: syn = handshake seen (sure), service = learned service in the house, port = inferred from
-    the ports, first = who sent first (UDP), unknown = no clues. answered/refused: reply of the device in the house."""
+    the ports, first = who sent first (UDP), unknown = no clues. answered/refused: reply of the device in the house, for
+    outgoing connections answered = the other side replied. tried = counted as an unanswered attempt."""
     __slots__ = ("up", "down", "new", "name", "src", "first", "last", "inbound", "buf", "seq", "deep", "how",
-                 "answered", "refused", "ev", "keep", "total")
+                 "answered", "refused", "ev", "keep", "total", "tried")
 
     def __init__(self, ts, inbound, how="unknown"):
         self.up = self.down = 0
         self.new, self.name, self.src, self.first, self.last = True, None, None, ts, ts
         self.inbound, self.buf, self.seq, self.deep, self.how = inbound, None, None, None, how
-        self.answered = self.refused = False
+        self.answered = self.refused = self.tried = False
         self.ev, self.keep, self.total = None, None, [0, 0]  # ev: packet headers as evidence, keep: what they are collected for
 
     @property
@@ -53,6 +54,7 @@ class Flow:
 
 
 PROTO = {6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMPv6"}
+ATTEMPT_WAIT = 8  # seconds without an answer after which an outgoing TCP attempt counts as unanswered
 HOLD_DNS = 45  # seconds a DNS hit waits for the block information from AdGuard
 EVIDENCE_FIRST, EVIDENCE_MAX = 8, 300
 
@@ -168,6 +170,8 @@ class Engine:
                     f.answered, f.refused = True, False
                     if f.sure and len(self.listening) < 5000:
                         self.listening.add((client, cport, proto))
+            elif not out and not f.inbound and not f.answered and not flags & 4:
+                f.answered = True  # anything but a RST: somebody is there
             deep = f.deep
             if deep is not None and not deep.done and proto in (P.TCP, P.UDP):
                 try:
@@ -328,11 +332,15 @@ class Engine:
     # ------------------------------------------------------------ evaluation
 
     def flush(self, now):
-        sums, conns, notes = collections.defaultdict(lambda: [0, 0, 0]), [], []
+        sums, conns, notes, tries, knocks = collections.defaultdict(lambda: [0, 0, 0]), [], [], [], []
         with self.lock:
             overload = len(self.flows) > MAX_FLOWS
             for key, f in list(self.flows.items()):
                 dead = now - f.last > (20 if overload else IDLE)
+                if (not f.inbound and f.how == "syn" and key[4] == P.TCP and not f.answered and not f.tried
+                        and now - f.first >= ATTEMPT_WAIT):
+                    f.tried = True  # SYN sent, nobody answered: what scans look like
+                    tries.append((f.first, ip_str(key[0]), ip_str(key[2]), key[3]))
                 ready = f.inbound and (f.answered or f.refused or now - f.first > 3)  # wait for the device's reply
                 if (f.up or f.down) and (f.name or ready or dead or now - f.first > 5):
                     client, remote = ip_str(key[0]), ip_str(key[2])
@@ -344,6 +352,7 @@ class Engine:
                                           ev=self.detail(f, key, remote), flow=f)
                             if f.answered and f.sure and key[4] == P.TCP:
                                 self.exposed.setdefault((client, key[1]), self.detail(f, key, remote))
+                                knocks.append((f.first, client, remote, key[1]))
                     else:
                         if f.name is None:
                             name = self.dns.get((client, remote))
@@ -355,7 +364,7 @@ class Engine:
                         if f.name is None:  # try again later in case DNS arrives
                             src = None
                         if f.new:
-                            conns.append((f.first, client, host, remote, key[3], key[4], f.name is not None))
+                            conns.append((f.first, client, host, remote, key[3], key[4], f.name is not None, f.sure))
                             hit = self.threats.host(f.name) if f.name else None
                             if hit:
                                 self._hit(client, "domain", f.name, hit, key[3], None, ev=self.detail(f, key, remote),
@@ -409,7 +418,7 @@ class Engine:
                         events.append(Event(dev, k[1], None, 53, 0, 0, 0, v, "blocked" if k[2] else "dnsq", False))
                         continue
                     host, remote, port, proto, src, inbound = k
-                    self.store.x("INSERT INTO traffic VALUES(?,?,?,?,?) ON CONFLICT(hour,device_id) DO UPDATE SET "
+                    self.store.x("INSERT INTO traffic(hour,device_id,up,down,conns) VALUES(?,?,?,?,?) ON CONFLICT(hour,device_id) DO UPDATE SET "
                                  "up=up+excluded.up, down=down+excluded.down, conns=conns+excluded.conns",
                                  hour, dev, *v)
                     self._add_target(day, dev, host, *v)
@@ -432,9 +441,15 @@ class Engine:
                     bad.append((dev, kind, indicator, *info))
                 else:  # device still unclear: try again next round
                     later.append(((client, kind, indicator), info))
-            for ts, client, host, remote, port, proto, named in conns:
+            for ts, client, host, remote, port, proto, named, sure in conns:
                 if dev := find(client):
-                    self.behaviour.connection(ts, dev, host, remote, port, proto, named)
+                    self.behaviour.connection(ts, dev, host, remote, port, proto, named, sure)
+            for ts, client, remote, port in tries:
+                if dev := find(client):
+                    self.behaviour.attempt(ts, dev, remote, port)
+            for ts, client, remote, port in knocks:
+                if dev := find(client):
+                    self.behaviour.accepted(ts, dev, remote, port)
             for ts, client, name in failed:
                 if dev := find(client):
                     self.behaviour.failed_lookup(ts, dev, name)

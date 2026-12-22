@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS device(
 CREATE TABLE IF NOT EXISTS addr(ip TEXT PRIMARY KEY, device_id INTEGER, last_seen REAL);
 CREATE TABLE IF NOT EXISTS traffic(
   hour INTEGER, device_id INTEGER, up INTEGER DEFAULT 0, down INTEGER DEFAULT 0, conns INTEGER DEFAULT 0,
-  PRIMARY KEY(hour, device_id)) WITHOUT ROWID;
+  remotes INTEGER DEFAULT 0, PRIMARY KEY(hour, device_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS target(
   day INTEGER, device_id INTEGER, host TEXT, up INTEGER DEFAULT 0, down INTEGER DEFAULT 0,
   conns INTEGER DEFAULT 0, dns INTEGER DEFAULT 0, blocked INTEGER DEFAULT 0,
@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS evidence(device_id INTEGER, indicator TEXT, file TEXT
   PRIMARY KEY(device_id, indicator)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS blocked_hit(day TEXT, device_id INTEGER, domain TEXT, n INTEGER, last REAL,
   PRIMARY KEY(day, device_id, domain)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS port(device_id INTEGER, proto INTEGER, port INTEGER, first_seen REAL, last_seen REAL,
+  PRIMARY KEY(device_id, proto, port)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS audit(ts REAL, who TEXT, text TEXT);
 """
@@ -74,6 +76,8 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        if "remotes" not in {r[1] for r in self.db.execute("PRAGMA table_info(traffic)")}:  # before 0.6
+            self.db.execute("ALTER TABLE traffic ADD COLUMN remotes INTEGER DEFAULT 0")
         self.x("UPDATE alert SET incident=id WHERE incident IS NULL")
 
     def q(self, sql, *a):
@@ -106,9 +110,9 @@ class Store:
     def merge_device(self, old, new):
         """A device was first only known by its IP, now we know its MAC: merge the history."""
         with self.tx():
-            self.x("INSERT INTO traffic SELECT hour,?,up,down,conns FROM traffic WHERE device_id=? "
-                   "ON CONFLICT(hour,device_id) DO UPDATE SET up=up+excluded.up, down=down+excluded.down, "
-                   "conns=conns+excluded.conns", new, old)
+            self.x("INSERT INTO traffic(hour,device_id,up,down,conns,remotes) SELECT hour,?,up,down,conns,remotes "
+                   "FROM traffic WHERE device_id=? ON CONFLICT(hour,device_id) DO UPDATE SET up=up+excluded.up, "
+                   "down=down+excluded.down, conns=conns+excluded.conns, remotes=max(remotes,excluded.remotes)", new, old)
             self.x("INSERT INTO target SELECT day,?,host,up,down,conns,dns,blocked FROM target WHERE device_id=? "
                    "ON CONFLICT(day,device_id,host) DO UPDATE SET up=up+excluded.up, down=down+excluded.down, "
                    "conns=conns+excluded.conns, dns=dns+excluded.dns, blocked=blocked+excluded.blocked", new, old)
@@ -116,13 +120,17 @@ class Store:
                    "WHERE device_id=?", new, old)
             self.x("INSERT OR IGNORE INTO insight SELECT ?,host,kind,value,first_seen,last_seen,count FROM insight "
                    "WHERE device_id=?", new, old)
+            self.x("INSERT INTO port SELECT ?,proto,port,first_seen,last_seen FROM port WHERE device_id=? "
+                   "ON CONFLICT(device_id,proto,port) DO UPDATE SET first_seen=min(first_seen,excluded.first_seen), "
+                   "last_seen=max(last_seen,excluded.last_seen)", new, old)
             self.x("INSERT OR IGNORE INTO rhythm SELECT ?,domain,seconds,last_seen FROM rhythm WHERE device_id=?", new, old)
             self.x("INSERT OR IGNORE INTO history SELECT minute,?,host,remote,port,proto,dir,up,down,conns,dns FROM history "
                    "WHERE device_id=?", new, old)
             self.x("UPDATE OR IGNORE evidence SET device_id=? WHERE device_id=?", new, old)
             self.x("INSERT INTO blocked_hit SELECT day,?,domain,n,last FROM blocked_hit WHERE device_id=? "
                    "ON CONFLICT(day,device_id,domain) DO UPDATE SET n=n+excluded.n, last=max(last,excluded.last)", new, old)
-            for t in ("traffic", "target", "baseline", "insight", "rhythm", "history", "evidence", "blocked_hit"):
+            for t in ("traffic", "target", "baseline", "insight", "rhythm", "history", "evidence", "blocked_hit",
+                      "port"):
                 self.x(f"DELETE FROM {t} WHERE device_id=?", old)
             for t in ("addr", "alert", "block"):
                 self.x(f"UPDATE {t} SET device_id=? WHERE device_id=?", new, old)
@@ -137,6 +145,7 @@ class Store:
             self.x("DELETE FROM audit WHERE ts<?", now - days_traffic * 86400)
             self.x("DELETE FROM insight WHERE last_seen<?", now - days_target * 86400)
             self.x("DELETE FROM rhythm WHERE last_seen<?", now - 14 * 86400)
+            self.x("DELETE FROM port WHERE last_seen<?", now - days_target * 86400)
             self.x("DELETE FROM history WHERE minute<?", int(now // 60) - 3 * 1440)
             self.x("DELETE FROM incident WHERE id NOT IN (SELECT incident FROM alert)")
             self.x("DELETE FROM addr WHERE last_seen<?", now - 14 * 86400)

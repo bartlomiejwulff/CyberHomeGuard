@@ -15,6 +15,10 @@ COMMANDS = {
     "find_mac": "lsof -nP -i@{ip}",
     "watch": "sudo tcpdump -ni any host {ip}",
     "listen": "sudo netstat -tlnp | grep ':{lport} '",
+    "syn_linux": "sudo ss -tnp state syn-sent",
+    "syn_windows": "netstat -ano | findstr SYN_SENT",
+    "port_linux": "sudo ss -tnp dport = :{port}",
+    "port_windows": "netstat -ano | findstr :{port}",
 }
 GUIDE = {
     "threat": ["find_linux", "find_windows", "find_mac", "watch"],
@@ -39,6 +43,10 @@ GUIDE = {
     "beacon": ["find_linux", "watch"],
     "certificate": [],
     "ip_without_dns": ["find_linux", "watch"],
+    "scan": ["syn_linux", "syn_windows"],
+    "password_guessing": ["listen", "watch"],
+    "upload_new_target": [],
+    "new_port": ["port_linux", "port_windows"],
 }
 
 

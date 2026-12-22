@@ -85,9 +85,23 @@ only comes when a watched device (TV, IoT, camera) keeps trying, or when “Also
 connection to a listed domain is always reported, even if the lookup was blocked. New lists are also compared with the
 stored targets of the last weeks.
 
-**Unusual behaviour**: contact in a fixed rhythm, many failed lookups of random domains, very many targets per hour,
-services like Telnet or sending mail, new targets, DNS bypass, fixed IPs without DNS and uploads. Apart from the random
-domains, this applies only to the device categories chosen under System.
+**Behaviour analysis**: during the learning phase (14 days) every device learns its normal behaviour: targets, ports,
+addresses per hour and upload per hour. The device page shows it under “Normal behaviour”, with the thresholds. After
+that, these stand out:
+
+| What | When |
+|---|---|
+| Scan | 30 addresses on the same port, or 20 ports on one address, within 10 minutes, and nobody answers (HTTPS excluded) |
+| Password guessing | 60 accepted connections from the same internet address to the same port within 10 minutes |
+| Many targets | three times the device's own usual maximum per hour, at least 40 (before 48 hours of history: the fixed limit) |
+| Upload | more per hour than the upload limit and three times the maximum of the last two weeks |
+| Upload to a new target | 20 MB in a day to a target the device only knows for less than a week |
+| New port | an outgoing TCP port the device never used (not 53, 80, 443, 853) |
+| Fixed rhythm, random names, DNS tunnel | contact like a clock, many failed lookups, hidden data in DNS names |
+| Also | Telnet or mail sending, new targets, DNS bypass, fixed IPs without DNS |
+
+Scans, password guessing, random names and DNS tunnels count for every device. The rest applies to the device
+categories chosen under System.
 
 **Content**, only for TVs, smart home and cameras (selectable, never for “unknown”; phones and computers need the
 consent of the people using them):

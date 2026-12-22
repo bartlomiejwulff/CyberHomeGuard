@@ -249,7 +249,7 @@ class Detection(unittest.TestCase):
         a = reg.lookup("192.168.178.99", T0)
         self.assertIsNone(a)
         a = reg.lookup("192.168.178.99", T0 + 100)
-        self.app.store.x("INSERT INTO traffic VALUES(5,?,10,20,1)", a)
+        self.app.store.x("INSERT INTO traffic(hour,device_id,up,down,conns) VALUES(5,?,10,20,1)", a)
         reg.saw_mac("192.168.178.99", "02:00:00:00:00:99")
         b = reg.lookup("192.168.178.99", T0 + 200)
         self.assertNotEqual(a, b)
@@ -535,6 +535,164 @@ class Direction(unittest.TestCase):
         self.pkt(True, 51413, "77.90.185.243", 6881, data=b"d1:rd2", proto="udp")
         self.flush()
         self.assertIn("von außen mit Port 51413", self.alerts()[0][1])
+
+
+class BehaviourAnalysis(unittest.TestCase):
+    def setUp(self):
+        self.app = make(learn_days=14)
+        self.app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Samsung-TV"},
+                                        {"ip": "192.168.178.10", "mac": "02:00:00:00:01:0a", "name": "DiskStation"}])
+        self.w, self.e, self.ts = sim.World(self.app.engine), self.app.engine, T0
+
+    def pkt(self, last, out, lport, remote, rport, flags=0x10):
+        mac, me = bytes([2, 0, 0, 0, 1, last]), f"192.168.178.{last}"
+        a, b = (mac, sim.ROUTER) if out else (sim.ROUTER, mac)
+        p = sim.tcp(a, b, me, lport, remote, rport, b"", flags) if out else sim.tcp(a, b, remote, rport, me, lport, b"", flags)
+        self.e.packet(self.ts, p, len(p), 1)
+
+    def flush(self, secs=10):
+        self.ts += secs
+        self.e.flush(self.ts)
+
+    def alerts(self, *rules):
+        return [(a["rule"], a["domain"]) for a in self.app.store.q("SELECT * FROM alert ORDER BY id") if a["rule"] in rules]
+
+    def learned(self):
+        self.app.store.x("UPDATE device SET learn_until=?", self.ts)
+        self.app.store.set("ports_since", self.ts - 30 * 86400)
+        self.ts += 60
+
+    def tv(self):
+        return self.app.store.one("SELECT id FROM device WHERE ip4='192.168.178.60'")["id"]
+
+    def test_scan_of_many_addresses(self):
+        for i in range(35):  # NAS (not watched) tries Telnet on 35 addresses, nobody answers
+            self.pkt(10, True, 41000 + i, f"81.2.{i}.9", 23, 0x02)
+        for i in range(35):  # HTTPS that stays unanswered is everyday life
+            self.pkt(10, True, 42000 + i, f"81.3.{i}.9", 443, 0x02)
+        for i in range(35):  # dead web servers: normal for a crawler on the NAS, not for the TV
+            self.pkt(10, True, 43000 + i, f"81.5.{i}.9", 80, 0x02)
+            self.pkt(60, True, 43000 + i, f"81.5.{i}.9", 80, 0x02)
+        self.flush(2)
+        self.assertEqual(self.alerts("scan"), [])  # too early to say nobody answers
+        self.flush(10)
+        self.assertEqual(sorted(self.alerts("scan")), [("scan", "Port 23"), ("scan", "Port 80")])
+        self.assertEqual(self.app.store.one("SELECT d.hostname name FROM alert a JOIN device d ON d.id=a.device_id "
+                                            "WHERE a.domain='Port 80'")["name"], "Samsung-TV")
+        a = self.app.store.one("SELECT * FROM alert WHERE rule='scan' AND domain='Port 23'")
+        self.assertIn("35 verschiedene Adressen auf Port 23", de(a["text"]))
+
+    def test_scan_gives_few_alerts(self):
+        self.w.talk(self.ts, 60, "netflix.com", 0, 0)  # with DNS, so that fixed IPs would stand out
+        self.flush()
+        self.learned()
+        for i in range(40):
+            self.pkt(60, True, 41000 + i, f"81.2.{i}.9", 23, 0x02)
+        self.flush(20)
+        counts = {r["rule"]: r["n"] for r in self.app.store.q("SELECT rule, count(*) n FROM alert GROUP BY rule")}
+        self.assertEqual(counts, {"scan": 1, "worm_port": 1, "new_port": 1})
+        self.assertEqual(self.app.store.one("SELECT count FROM alert WHERE rule='worm_port'")["count"], 40)
+
+    def test_answered_attempts_are_no_scan(self):
+        for i in range(35):
+            self.pkt(10, True, 41000 + i, f"81.2.{i}.9", 8080, 0x02)
+            self.pkt(10, False, 41000 + i, f"81.2.{i}.9", 8080, 0x12 if i % 2 else 0x14)  # SYN+ACK or RST
+        self.flush(20)
+        self.assertEqual(self.alerts("scan"), [])  # 17 refused: below the limit
+
+    def test_scan_of_one_address(self):
+        for port in range(20, 45):
+            self.pkt(60, True, 43000 + port, "81.4.4.4", port, 0x02)
+        self.flush(20)
+        self.assertEqual(self.alerts("scan"), [("scan", "81.4.4.4")])
+
+    def test_password_guessing(self):
+        for i in range(65):
+            self.pkt(10, False, 22, "45.1.2.3", 50000 + i, 0x02)
+            self.pkt(10, True, 22, "45.1.2.3", 50000 + i, 0x12)
+        self.flush()
+        self.assertEqual(self.alerts("password_guessing"), [("password_guessing", "Port 22")])
+        a = self.app.store.one("SELECT * FROM alert WHERE rule='password_guessing'")
+        self.assertIn("65 angenommene Verbindungen von 45.1.2.3 auf Port 22", de(a["text"]))
+
+    def test_many_targets_against_own_normal(self):
+        self.w.talk(self.ts, 60, "netflix.com", 0, 0)
+        self.flush()
+        self.learned()
+        tv = self.tv()
+        hour = int(self.ts // 3600)
+        talk = lambda n, ts: [self.w.talk(ts, 60, f"s{i}.example{i}.org", 0, 0) for i in range(n)]
+        start = (hour + 1) * 3600
+        talk(45, start)  # without history only the fixed limit (150) counts
+        self.e.flush(start + 10)
+        self.assertEqual(self.alerts("many_targets"), [])
+        for h in range(hour - 60, hour):
+            self.app.store.x("INSERT INTO traffic(hour,device_id,remotes) VALUES(?,?,5) ON CONFLICT(hour,device_id) "
+                             "DO UPDATE SET remotes=5", h, tv)
+        self.assertEqual(self.app.rules.usual_targets(tv, start + 3600), 45)  # the hour before counts too
+        self.app.store.x("UPDATE traffic SET remotes=0 WHERE hour=?", start // 3600)
+        start += 3600
+        talk(30, start)  # usually 5: alert from 40 on
+        self.e.flush(start + 10)
+        self.assertEqual(self.alerts("many_targets"), [])
+        talk(45, start + 60)
+        self.e.flush(start + 70)
+        self.assertEqual(self.alerts("many_targets"), [("many_targets", None)])
+        a = self.app.store.one("SELECT * FROM alert WHERE rule='many_targets'")
+        self.assertIn("sonst höchstens 5", de(a["text"]))
+
+    def test_new_port(self):
+        self.w.talk(self.ts, 60, "hersteller.example.com", 0, 0, port=8883)
+        self.flush()
+        tv = self.tv()
+        self.assertEqual(self.app.store.q("SELECT port FROM port WHERE device_id=?", tv), [{"port": 8883}])
+        self.assertEqual(self.alerts("new_port"), [])  # still learning
+        self.learned()
+        self.e.behaviour.used = set()  # a new day
+        for port in (8883, 443, 5222):
+            self.w.talk(self.ts, 60, "hersteller.example.com", 0, 0, port=port)
+        self.flush()
+        self.assertEqual(self.alerts("new_port"), [("new_port", "Port 5222")])
+        self.assertEqual({r["port"] for r in self.app.store.q("SELECT port FROM port")}, {443, 5222, 8883})
+
+    def test_new_port_waits_for_devices_from_before(self):
+        self.app.store.x("UPDATE device SET learn_until=0")  # learned long ago, but ports are new in this version
+        self.w.talk(self.ts, 60, "hersteller.example.com", 0, 0, port=5222)
+        self.flush()
+        self.assertEqual(self.alerts("new_port"), [])
+        self.assertIsNotNone(self.app.store.get("ports_since"))
+
+    def test_upload_to_new_target(self):
+        self.w.talk(self.ts, 60, "cloud.example.com", 0, 1)
+        self.flush()
+        self.learned()
+        self.w.talk(self.ts, 60, "cloud.example.com", 0, 30)  # known target: the hourly limit decides
+        self.w.talk(self.ts, 60, "upload.fremd.example", 0, 12)
+        self.flush()
+        self.assertEqual(self.alerts("upload_new_target"), [])
+        self.w.talk(self.ts, 60, "upload.fremd.example", 0, 12)
+        self.flush()
+        self.assertEqual(self.alerts("upload_new_target"), [("upload_new_target", "fremd.example")])
+        self.w.talk(self.ts, 60, "upload.fremd.example", 0, 5)
+        self.flush()
+        self.assertEqual(self.app.store.one("SELECT count FROM alert WHERE rule='upload_new_target'")["count"], 1)
+
+    def test_unanswered_targets_are_folded(self):
+        from cyberhomeguard.web import fold_unanswered
+        z = lambda d, down=0: {"domain": d, "up": 60, "down": down, "conns": 1, "dns": 0, "threat": None, "hosts": [d]}
+        rows = [z("netflix.com", 500)] + [z(f"103.1.1.{i}") for i in range(6)] + [z("9.9.9.9", 50)]
+        out = fold_unanswered(rows)
+        self.assertEqual([r["domain"] for r in out], ["netflix.com", "9.9.9.9", "~unanswered|6"])
+        self.assertEqual(label(out[-1]["domain"], "de"), "6 Adressen ohne Antwort")
+        self.assertEqual(fold_unanswered(rows[:3]), rows[:3])
+
+    def test_profile(self):
+        from cyberhomeguard.web import Api
+        self.w.talk(self.ts, 60, "netflix.com", 0, 2, port=8883)
+        self.flush()
+        p = Api(self.app).profile(self.app.store.one("SELECT * FROM device WHERE id=?", self.tv()))
+        self.assertEqual((p["watched"], p["targets"], p["targets_limit"], p["ports"], p["upload_limit"]),
+                         (True, None, 150, [8883], 50e6))
 
 
 class Details(unittest.TestCase):

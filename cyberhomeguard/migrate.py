@@ -96,7 +96,7 @@ def convert_db(old_path, new_path):
         for r in rows("addr"):
             x("INSERT INTO addr VALUES(?,?,?)", tuple(r))
         for r in rows("traffic"):
-            x("INSERT INTO traffic VALUES(?,?,?,?,?)", tuple(r))
+            x("INSERT INTO traffic(hour,device_id,up,down,conns) VALUES(?,?,?,?,?)", tuple(r))
         for r in rows("target"):
             x("INSERT OR IGNORE INTO target VALUES(?,?,?,?,?,?,?,?)", (r[0], r[1], _host(r[2]), *tuple(r)[3:]))
         for r in rows("baseline"):

@@ -1,4 +1,5 @@
-"""Behaviour that stands out without lists: fixed rhythm, random names, suddenly very many targets, worm ports."""
+"""Behaviour that stands out without lists: fixed rhythm, random names, suddenly very many targets, worm ports,
+scans (many attempts nobody answers), password guessing from outside, ports a device never used before."""
 import collections
 import statistics
 
@@ -7,6 +8,9 @@ from .names import base_domain, is_ip_label
 BAD_PORTS = {23: "Telnet", 2323: "Telnet", 25: "~mail_sending", 445: "~windows_shares", 3389: "~rdp",
              5555: "~adb", 6667: "IRC", 7547: "~router_management"}
 MIN_STARTS, NX_WINDOW, NX_LIMIT, TUNNEL_NAMES = 12, 600, 25, 60
+WINDOW = 600  # scans and password guessing are counted over ten minutes
+SCAN_HOSTS, SCAN_PORTS, GUESSES = 30, 20, 60
+NOT_SCANNED = {443, 853}  # unanswered HTTPS is everyday life (IPv6 trials, blocked devices), scanners use other ports
 
 
 def rhythm(times):
@@ -31,8 +35,10 @@ class Behaviour:
         self.starts = collections.OrderedDict()
         self.tunnel = {}
         self.changed, self.nx, self.remotes, self.ports = set(), {}, {}, set()
+        self.tries, self.tried, self.knocks, self.knocked = {}, set(), {}, set()
+        self.used, self.new_ports, self.used_day, self.counted = set(), [], None, {}
 
-    def connection(self, ts, dev, host, remote, port, proto, named):
+    def connection(self, ts, dev, host, remote, port, proto, named, sure=True):
         key = (dev, base_domain(host) if named else remote, port, named)
         q = self.starts.setdefault(key, collections.deque(maxlen=40))
         self.starts.move_to_end(key)
@@ -48,6 +54,28 @@ class Behaviour:
         self.remotes[dev] = (hour, seen)
         if proto == 6 and port in BAD_PORTS:
             self.ports.add((dev, port, host))
+        if proto == 6 and sure:
+            if self.used_day != int(ts // 86400):  # once a day again, so that the last use stays current
+                self.used_day, self.used = int(ts // 86400), set()
+            if (dev, port) not in self.used and len(self.used) < 50000:
+                self.used.add((dev, port))
+                self.new_ports.append((dev, port, host))
+
+    def attempt(self, ts, dev, remote, port):
+        """Outgoing TCP connection that nobody answered."""
+        if port in NOT_SCANNED:
+            return
+        q = self.tries.setdefault(dev, collections.deque(maxlen=3000))
+        q.append((ts, remote, port))
+        self.tried.add(dev)
+
+    def accepted(self, ts, dev, remote, port):
+        """Connection from the internet that the device accepted."""
+        key = (dev, remote, port)
+        if key not in self.knocks and len(self.knocks) > 20000:
+            self.knocks.clear()
+        self.knocks.setdefault(key, collections.deque(maxlen=GUESSES * 4)).append(ts)
+        self.knocked.add(key)
 
     def failed_lookup(self, ts, dev, name):
         base = base_domain(name)
@@ -82,8 +110,19 @@ class Behaviour:
             out.append((dev, "worm_port", host, {"port": port, "service": BAD_PORTS[port]}))
         self.ports = set()
         for dev, (hour, seen) in self.remotes.items():
-            if hour == int(now // 3600):
+            if hour == int(now // 3600) and self.counted.get(dev) != (hour, len(seen)):
+                self.counted[dev] = (hour, len(seen))  # only when the number changed
                 out.append((dev, "many_targets", None, {"count": len(seen)}))
+        for dev, port, host in self.new_ports:
+            out.append((dev, "port", host, {"port": port}))
+        self.new_ports = []
+        out += self._scans(now)
+        for key in self.knocked:
+            dev, remote, port = key
+            n = sum(now - t <= WINDOW for t in self.knocks.get(key, ()))
+            if n >= GUESSES:
+                out.append((dev, "guessing", f"Port {port}", {"ip": remote, "port": port, "count": n}))
+        self.knocked = set()
         for key, q in list(self.tunnel.items()):
             for k in [k for k, (t, _) in q.items() if now - t > NX_WINDOW]:
                 del q[k]
@@ -95,4 +134,25 @@ class Behaviour:
             fresh = [n for n, t in names.items() if now - t <= NX_WINDOW]
             if len(fresh) >= NX_LIMIT:
                 out.append((dev, "random_names", None, {"count": len(fresh), "example": fresh[-1]}))
+        return out
+
+    def _scans(self, now):
+        out = []
+        for dev in self.tried:
+            recent = [(r, p) for t, r, p in self.tries.get(dev, ()) if now - t <= WINDOW]
+            per_port, per_host = collections.defaultdict(set), collections.defaultdict(set)
+            for remote, port in recent:
+                per_port[port].add(remote)
+                per_host[remote].add(port)
+            for port, hosts in per_port.items():  # one port on many addresses: looking for victims
+                if len(hosts) >= SCAN_HOSTS:
+                    out.append((dev, "scan", f"Port {port}", {"port": port, "hosts": len(hosts),
+                                                             "examples": sorted(hosts)[:5]}))
+            for remote, ports in per_host.items():  # many ports on one address: probing a single machine
+                if len(ports) >= SCAN_PORTS:
+                    out.append((dev, "scan", remote, {"ip": remote, "ports": len(ports),
+                                                      "examples": sorted(ports)[:8]}))
+        self.tried = set()
+        for dev in [d for d, q in self.tries.items() if not q or now - q[-1][0] > WINDOW]:
+            del self.tries[dev]
         return out

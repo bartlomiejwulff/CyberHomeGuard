@@ -243,6 +243,16 @@ function incidentItem(v, withDevice = true) {
       v.rating !== "open" && h("span.tag", {}, RATE()[v.rating])));
 }
 
+function behaviourCard(p) {
+  const row = (k, v, more) => h("div.kv", {}, h("span.muted", {}, T(k)), h("span.num", {}, v, more ? h("div.small.muted", {}, more) : null));
+  return h("section.card", {}, h("header", {}, h("h2", {}, T("ui.behaviour"))),
+    h("p.small.muted", {}, !p.watched ? T("ui.behaviour_unwatched") : p.learning ? T("ui.behaviour_learning") : T("ui.behaviour_text")),
+    row("ui.usual_targets", p.targets === null ? T("ui.still_learning") : nf(p.targets, 0), T("ui.alarm_from", { v: nf(p.targets_limit, 0) })),
+    row("ui.usual_upload", bytes(p.upload), T("ui.alarm_from", { v: bytes(p.upload_limit) })),
+    row("ui.ports_used", p.ports.length ? p.ports.join(", ") : "–"),
+    p.rhythms ? row("ui.rhythms", nf(p.rhythms, 0)) : null);
+}
+
 /* ------------------------------------------------------------ incident */
 const time2 = ts => { const d = new Date(ts * 1000); return two(d.getHours()) + ":" + two(d.getMinutes()); };
 function evLine(e) {
@@ -255,8 +265,10 @@ function evLine(e) {
       h("td.num", {}, `${e.proto || ""} ${e.remote_port ?? ""}`, e.local_port ? h("div.small.muted", {}, T("ui.on_device", { port: e.local_port })) : null),
       h("td.r.num.hide-s", {}, e.sent !== undefined ? `↑ ${bytes(e.sent)}` : "", h("br"), e.received !== undefined ? `↓ ${bytes(e.received)}` : "")];
   }
-  const KEYS = ["name", "blocked", "ip", "mac", "count", "example", "interval", "port", "service", "target", "bytes", "sent_hour", "previous_max", "finding"];
-  const val = (k, v) => typeof v === "boolean" ? T(v ? "ui.yes" : "ui.no") : ["bytes", "sent_hour", "previous_max"].includes(k) ? bytes(v) : k === "interval" ? nf(v, 0) : label(v);
+  const KEYS = ["name", "blocked", "ip", "mac", "count", "example", "interval", "port", "service", "target", "bytes", "sent_hour", "previous_max",
+    "finding", "hosts", "ports", "usual", "examples", "sent_today", "first_seen"];
+  const val = (k, v) => typeof v === "boolean" ? T(v ? "ui.yes" : "ui.no") : ["bytes", "sent_hour", "previous_max", "sent_today"].includes(k) ? bytes(v)
+    : ["interval", "hosts", "ports", "usual", "count"].includes(k) ? nf(v, 0) : k === "first_seen" ? when(v) : Array.isArray(v) ? v.join(", ") : label(v);
   const parts = Object.entries(e).filter(([k, v]) => KEYS.includes(k) && v !== null && v !== "").map(([k, v]) => `${T("ev." + k)}: ${val(k, v)}`);
   return [h("td.num", {}, time2(e.time)), h("td.brk", { colspan: 4 }, (e.kind === "look_back" ? T("ui.look_back") : "") + (parts.join(", ") || "–"))];
 }
@@ -381,6 +393,7 @@ const views = {
           check("muted", T("ui.no_alerts"), T("ui.no_alerts_text")),
           d.block ? h("div.acts", {}, h("button.btn.main", { onclick: () => act("release", { id: d.block }, T("ui.device_free")) }, T("ui.release_internet")))
             : act_ && s.device_blockable && !g.protected ? h("div.acts", {}, h("button.btn.stop", { onclick: () => blockDialog(g.id, g.display, null) }, T("ui.disconnect"))) : null),
+        behaviourCard(g.profile),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.properties"))),
           h("label.field", {}, h("span", {}, T("ui.name")), name),
           h("label.field", {}, h("span", {}, T("ui.category")), h("select", { value: g.category, onchange: e => save({ category: e.target.value }) },
@@ -500,7 +513,8 @@ const views = {
             h("label.check", {}, h("input", { type: "checkbox", checked: r.mail, onchange: e => save({ rules: { [k]: { mail: e.target.checked } } }) }), T("ui.mail")))))),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.thresholds"))),
           h("div.grid", {}, num("upload_min_mb", T("ui.upload_min")), num("upload_factor", T("ui.upload_factor")),
-            num("max_targets", T("ui.max_targets")), num("block_minutes", T("ui.block_minutes"))),
+            num("max_targets", T("ui.max_targets")), num("new_target_upload_mb", T("ui.new_target_upload")),
+            num("block_minutes", T("ui.block_minutes"))),
           h("p.small", {}, T("ui.behaviour_for")),
           d.categories.map(k => h("label.check", {}, h("input", { type: "checkbox", checked: d.values.categories.includes(k),
             onchange: e => save({ values: { categories: e.target.checked ? [...d.values.categories, k] : d.values.categories.filter(x => x !== k) } }) }), category(k)))),

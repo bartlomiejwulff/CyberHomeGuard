@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+- Behaviour analysis. New rules: **scan** (30 addresses on one port or 20 ports on one address within 10 minutes, nobody answers; HTTPS excluded, web ports only for watched devices), **password guessing** (60 accepted connections from the same internet address to the same port within 10 minutes), **upload to a new target** (20 MB a day to a target known for less than a week), **new port** (outgoing TCP port a watched device never used).
+- “Many targets” now compares with the device's own usual maximum per hour (three times, at least 40) once there are 48 hours of history; before that the fixed limit applies.
+- Device page: new card “Normal behaviour” with usual addresses and upload per hour, the alert thresholds and the ports used.
+- Fix: a scan no longer gives one alert per address. “Suspicious service” is grouped per port, and attempts nobody answers do not count as contact with a new target or a fixed IP.
+- Addresses that never answered are shown as one line in the device's targets.
+- Existing installations learn ports for 7 days before “new port” reports anything.
+
 ## 0.5.3
 - Fix: lookups of listed domains that AdGuard answered with an empty answer (blocked HTTPS/SVCB lookups, type 65) were reported as contact. A lookup now only counts as contact if it returned a usable address.
 - A bare question without a seen answer waits for the answer or AdGuard's log; resolved lookups are reported right away.

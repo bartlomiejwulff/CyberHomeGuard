@@ -140,6 +140,10 @@ class World:
         for i in range(12):  # the TV keeps asking for blocked domains, AdGuard answers 0.0.0.0
             self.e.on_dns(ts + 30 * i, "192.168.178.60", ("telemetry.demo-botnet.example", "c2.demo-botnet.example")[i % 2],
                           ["0.0.0.0"])
+        cam, me = bytes([2, 0, 0, 0, 1, 73]), "192.168.178.73"
+        for i in range(42):  # the camera looks for further victims via Telnet, almost nobody answers
+            self.e.packet(ts + 5 * i, tcp(cam, ROUTER, me, 45000 + i, f"103.{20 + i}.{i * 7 % 250}.{i * 13 % 250 + 1}", 23,
+                                          b"", 2, 0), 60, 1)
         for i, ip in enumerate(("45.148.10.122", "45.148.10.122", "77.90.185.243")):  # access from outside to the NAS
             self.inbound(ts + 120 * i, 10, ip, 5001, b"GET /webman/login.cgi HTTP/1.1\r\nHost: nas\r\n\r\n", b"HTTP/1.1 200 OK\r\n\r\n")
 
