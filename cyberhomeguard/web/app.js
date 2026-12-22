@@ -323,7 +323,7 @@ function cfgFields(section, only) {
     inputs[f.path] = [f, el];
     const name = T("cfg." + f.path), help = CAT["cfg." + f.path + ".help"];
     return f.type === "bool" ? h("label.check", {}, el, h("span", {}, name, help ? [h("br"), h("span.small.muted", {}, help)] : null))
-      : h("label.field", {}, h("span", {}, name), el, help ? h("span.small.muted", {}, help) : null);
+      : h("label.field", {}, h("span", {}, name), el, help ? h("small.help", {}, help) : null);
   });
   const values = () => Object.fromEntries(Object.entries(inputs).map(([p, [f, el]]) =>
     [p, f.type === "bool" ? el.checked : f.type === "int" ? Number(el.value) : el.value]));
@@ -573,24 +573,24 @@ const views = {
     let body;
     if (step === "fritzbox") {
       const f = cfgFields(sec("fritzbox"), ["module.fritzbox.host", "module.fritzbox.user", "module.fritzbox.password"]);
-      body = [h("p", {}, T("ui.setup_fritz_text")), h("ol.small", {}, h("li", {}, T("ui.setup_fritz_1")), h("li", {}, T("ui.setup_fritz_2"))),
+      body = [h("p.intro", {}, T("ui.setup_fritz_text")), h("ol.small", {}, h("li", {}, T("ui.setup_fritz_1")), h("li", {}, T("ui.setup_fritz_2"))),
         f.rows, out, h("div.acts", {}, h("button.btn", { onclick: resultLine(out, () => fritzCheck(f.values())()) }, T("ui.check_connection")),
           h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) to("test"); } }, T("ui.save_next")))];
     } else if (step === "test") {
       const t = c.fritztest;
-      body = [h("p", {}, T("ui.setup_test_text")), fritzTestBox(t, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) to("mail"); }),
+      body = [h("p.intro", {}, T("ui.setup_test_text")), fritzTestBox(t, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) to("mail"); }),
         h("div.acts", {}, !(t && t.running) && h("button.btn" + (t ? "" : ".main"), { onclick: startFritzTest }, t ? T("ui.test_again") : T("ui.test_start")),
           h("button.btn", { onclick: () => to("mail") }, t && !t.running ? T("ui.next") : T("ui.skip")))];
     } else if (step === "mail") {
       const f = cfgFields(sec("mail"), ["module.mail.server", "module.mail.port", "module.mail.encryption", "module.mail.user",
         "module.mail.password", "module.mail.from", "module.mail.to"]);
       const vals = () => ({ ...f.values(), "module.mail.enabled": true });
-      body = [h("p", {}, T("ui.setup_mail_text")), f.rows, out,
+      body = [h("p.intro", {}, T("ui.setup_mail_text")), f.rows, out,
         h("div.acts", {}, h("button.btn", { onclick: resultLine(out, () => mailTest(vals())()) }, T("ui.send_test")),
           h("button.btn.main", { onclick: async () => { if (await saveConfig(vals())) to("done"); } }, T("ui.save_next")),
           h("button.btn", { onclick: () => to("done") }, T("ui.skip")))];
     } else {
-      body = [h("p", {}, T("ui.setup_done_text", { n: 14 })),
+      body = [h("p.intro", {}, T("ui.setup_done_text", { n: 14 })),
         h("div.acts", {}, h("button.btn.main", { onclick: async () => { await api("setupdone", {}).catch(() => {}); S.step = null; go("overview"); } }, T("ui.to_overview")))];
     }
     return [h("div.top", {}, h("h1", {}, T("ui.setup"))), head, h("section.card", {}, h("header", {}, h("h2", {}, T(`ui.step_${step}`))), body)];
@@ -723,9 +723,9 @@ function setupForm() {
       if (pw.value !== pw2.value) { err.textContent = T("ui.passwords_differ"); return; }
       try { await api("setup", { code: code.value, password: pw.value, language: LANG }); S.tab = "setup"; S.step = "fritzbox"; S.setupShown = true; refresh(true); }
       catch (x) { err.textContent = x.message; } } },
-    h("p", {}, T("ui.setup_intro")),
-    h("label.field", {}, h("span", {}, T("ui.setup_code")), code, h("span.small.muted", {}, T("ui.setup_code_help"))),
-    h("label.field", {}, h("span", {}, T("ui.new_password")), pw, h("span.small.muted", {}, T("ui.password_rule"))),
+    h("p.intro", {}, T("ui.setup_intro")),
+    h("label.field", {}, h("span", {}, T("ui.setup_code")), code, h("small.help", {}, T("ui.setup_code_help"))),
+    h("label.field", {}, h("span", {}, T("ui.new_password")), pw, h("small.help", {}, T("ui.password_rule"))),
     h("label.field", {}, h("span", {}, T("ui.password_again")), pw2),
     err, h("button.btn.main", { type: "submit" }, T("ui.setup_start")));
 }

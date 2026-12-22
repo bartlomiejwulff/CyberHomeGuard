@@ -725,7 +725,7 @@
  "ui.setup_code": "Kod konfiguracji",
  "ui.setup_code_help": "Zgubiony? Na komputerze z CyberHomeGuard: cyberhomeguard setup-code",
  "ui.setup_continue": "Kontynuuj",
- "ui.setup_done_text": "Gotowe! Przez następne {n} dni CyberHomeGuard uczy się, co jest normalne dla twoich urządzeń. Znane zagrożenia i ataki zgłasza już teraz. Wszystko można później zmienić w zakładce System.",
+ "ui.setup_done_text": "Przez następne {n} dni CyberHomeGuard uczy się, co jest normalne dla twoich urządzeń. Znane zagrożenia i ataki zgłasza już teraz. Wszystko można później zmienić w zakładce System.",
  "ui.setup_fritz_1": "System > Użytkownicy FRITZ!Box > Dodaj użytkownika: np. „cyberhomeguard” z hasłem, uprawnienie „Ustawienia FRITZ!Box”, bez dostępu z internetu.",
  "ui.setup_fritz_2": "Sieć domowa > Sieć > Ustawienia sieci: zezwól na „Dostęp dla aplikacji”.",
  "ui.setup_fritz_text": "CyberHomeGuard potrzebuje własnego użytkownika w FRITZ!Box. W interfejsie FRITZ!Box:",

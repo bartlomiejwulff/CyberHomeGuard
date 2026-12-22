@@ -59,21 +59,20 @@ Wer schon einen Linux-Rechner hat, springt zum nächsten Abschnitt.
 
 ### CyberHomeGuard installieren
 
-1. In der FRITZ!Box unter System > FRITZ!Box-Benutzer einen eigenen Benutzer mit dem Recht „FRITZ!Box Einstellungen“
-   anlegen, ohne Zugang aus dem Internet. Unter Heimnetz > Netzwerk > Netzwerkeinstellungen den „Zugriff für
-   Anwendungen“ erlauben.
-2. Herunterladen und installieren:
+1. Herunterladen und installieren:
 
        git clone https://github.com/bartlomiejwulff/cyberhomeguard.git
        cd cyberhomeguard && sudo ./install.sh
 
-3. Den angezeigten vier Schritten folgen. Später genügt `cyberhomeguard config`: bearbeiten, prüfen, neu starten.
-   `cyberhomeguard test-fritzbox` dauert etwa zwei Minuten. Die Ausgabe enthält keine Namen, Ziele oder Zugangsdaten
-   und nennt am Ende die passende Schnittstelle für den Mitschnitt. Zum Gegencheck überträgt der Test etwa 175 MB von
-   und zu speed.cloudflare.com.
+2. Am Ende zeigt `install.sh` eine Adresse und einen Einrichtungscode. Die Adresse im Browser öffnen und den Code
+   eingeben.
+3. Ein Assistent führt durch den Rest: Passwort für die Oberfläche, FRITZ!Box (mit Verbindungsprüfung und einem Test
+   des Mitschnitts, etwa 3 Minuten) und Mail. Wie man den FRITZ!Box-Benutzer anlegt, erklärt er auch.
 
-Für Mails und Berichte auf Deutsch `language = "de"` unter `[general]` setzen; die Sprache der Oberfläche wählst du
-dort selbst.
+Alles lässt sich später unter System > Einstellungen ändern; Speichern startet CyberHomeGuard kurz neu. Wer lieber
+mit Dateien arbeitet: `cyberhomeguard config` bearbeitet `/etc/cyberhomeguard/config.toml`, prüft sie und startet neu.
+Was in der Oberfläche eingestellt wurde, gilt vor der Datei. Auf der Kommandozeile macht `cyberhomeguard test-fritzbox`
+denselben Test wie der Assistent (vorher den Dienst stoppen); er überträgt etwa 175 MB von und zu speed.cloudflare.com.
 
 Zum Aktualisieren `install.sh` der neuen Version ausführen. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
 Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.

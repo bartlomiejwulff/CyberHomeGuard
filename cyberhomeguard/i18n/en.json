@@ -725,7 +725,7 @@
  "ui.setup_code": "Setup code",
  "ui.setup_code_help": "Lost it? On the computer with CyberHomeGuard: cyberhomeguard setup-code",
  "ui.setup_continue": "Continue",
- "ui.setup_done_text": "Done! For the next {n} days CyberHomeGuard learns what is normal for your devices. Known threats and attacks are reported already. Everything can be changed later under System.",
+ "ui.setup_done_text": "For the next {n} days CyberHomeGuard learns what is normal for your devices. Known threats and attacks are reported already. Everything can be changed later under System.",
  "ui.setup_fritz_1": "System > FRITZ!Box Users > Add user: e.g. “cyberhomeguard” with a password, permission “FRITZ!Box Settings”, without access from the internet.",
  "ui.setup_fritz_2": "Home Network > Network > Network Settings: allow “Access for applications”.",
  "ui.setup_fritz_text": "CyberHomeGuard needs its own user in the FRITZ!Box. In the FRITZ!Box interface:",
