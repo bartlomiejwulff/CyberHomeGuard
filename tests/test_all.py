@@ -1550,6 +1550,11 @@ class FritzFilterList(unittest.TestCase):
         self.assertEqual(self.req("/api/fritzfilter")[1]["box"]["support"], "yes")  # it fetches the list: it has it
         for k in ("yes", "maybe", "no"):
             self.assertIn(f"ff.support_{k}", i18n.catalog("pl"))
+        titles = {m["name"]: m["title"] for m in self.req("/api/status")[1]["modules"]}
+        self.assertEqual(titles, {"fritzfilter": "FRITZ!Box-DNS-Filter"})
+        titles = {m["name"]: m["title"] for m in self.req("/api/status", lang="pl")[1]["modules"]}
+        self.assertEqual(titles, {"fritzfilter": "Filtr DNS FRITZ!Box"})
+        self.assertEqual(i18n.catalog("de")["module.threats"], "Bedrohungslisten")
 
 
 class Others(unittest.TestCase):

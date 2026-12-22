@@ -154,7 +154,7 @@ class Api:
                 "new": self.store.one("SELECT count(DISTINCT incident) n FROM alert WHERE state IN ('new','open')")["n"],
                 "blocks": len(p.active()), "device_blockable": bool(p.blocker(None)),
                 "domain_blockable": bool(p.blocker("x.de")), "categories": list(CATEGORIES), "language": self.app.lang,
-                "modules": [{"name": m.name, "title": m.title, "ok": m.ready, "status": self.text(m.status),
+                "modules": [{"name": m.name, "title": i18n.catalog(self.lang).get("module." + m.name, m.title), "ok": m.ready, "status": self.text(m.status),
                              "abilities": [self.t("ability." + a) for a in m.abilities()]} for m in self.app.modules]}
 
     def learning_days(self):
