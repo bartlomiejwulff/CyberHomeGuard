@@ -32,8 +32,9 @@ Devices marked “Never block” are never touched. There are never more than fi
 
 ### What you need
 
-A small computer that runs all the time and is connected to the FRITZ!Box with a **LAN cable**. Wi-Fi is not enough,
-because the box sends all internet traffic of the house a second time to this computer.
+A small computer that runs all the time. Best connect it to the FRITZ!Box with a LAN cable: the box sends all
+internet traffic of the house a second time to this computer. Wi-Fi works too, but with fast connections packets are
+more likely to go missing, and the Wi-Fi gets busier.
 
 | Computer | Note |
 |---|---|
@@ -52,7 +53,7 @@ If you already have a Linux computer, skip to the next section.
 1. Write “Raspberry Pi OS Lite (64-bit)” to the memory card with the
    [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In the Imager's settings, set a user name and password
    and turn on SSH.
-2. Connect the Pi to the FRITZ!Box with a LAN cable and switch it on. In the FRITZ!Box under Home Network > Network,
+2. Connect the Pi to the FRITZ!Box, best with a LAN cable, and switch it on (for Wi-Fi, enter it in the Imager). In the FRITZ!Box under Home Network > Network,
    edit the Pi (pencil) and tick “Always assign this network device the same IPv4 address”.
 3. Log in from your own PC (Windows: PowerShell, Mac: Terminal): `ssh username@IP-of-the-Pi`.
    Then `sudo apt install -y git` and continue below.

@@ -32,8 +32,9 @@ Geräte mit „Nie sperren“ bleiben unangetastet. Mehr als fünf automatische 
 
 ### Was du brauchst
 
-Einen kleinen Rechner, der dauerhaft läuft und mit einem **LAN-Kabel** an der FRITZ!Box hängt. WLAN reicht nicht, denn
-die Box schickt den gesamten Internetverkehr des Hauses ein zweites Mal an diesen Rechner.
+Einen kleinen Rechner, der dauerhaft läuft. Am besten hängt er per LAN-Kabel an der FRITZ!Box: Die Box schickt den
+gesamten Internetverkehr des Hauses ein zweites Mal an diesen Rechner. WLAN geht auch, bei schnellen Anschlüssen fehlen
+dann aber eher Pakete, und das WLAN ist stärker ausgelastet.
 
 | Rechner | Hinweis |
 |---|---|
@@ -51,7 +52,7 @@ Wer schon einen Linux-Rechner hat, springt zum nächsten Abschnitt.
 
 1. Mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) „Raspberry Pi OS Lite (64-bit)“ auf die
    Speicherkarte schreiben. In den Einstellungen des Imagers Benutzername und Passwort festlegen und SSH einschalten.
-2. Den Pi per LAN-Kabel an die FRITZ!Box anschließen und einschalten. In der FRITZ!Box unter Heimnetz > Netzwerk beim
+2. Den Pi am besten per LAN-Kabel an die FRITZ!Box anschließen und einschalten (für WLAN im Imager das WLAN eintragen). In der FRITZ!Box unter Heimnetz > Netzwerk beim
    Pi auf den Stift tippen und „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken.
 3. Vom eigenen PC aus anmelden (Windows: PowerShell, Mac: Terminal): `ssh benutzername@IP-des-Pi`.
    Dann `sudo apt install -y git` und weiter wie unten.

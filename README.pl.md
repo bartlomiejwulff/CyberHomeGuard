@@ -33,8 +33,9 @@ niż pięć na godzinę.
 
 ### Czego potrzebujesz
 
-Małego komputera, który działa cały czas i jest podłączony do FRITZ!Box **kablem LAN**. Wi-Fi nie wystarczy, bo router
-wysyła cały ruch internetowy domu po raz drugi do tego komputera.
+Małego komputera, który działa cały czas. Najlepiej podłączyć go do FRITZ!Box kablem LAN: router wysyła cały ruch
+internetowy domu po raz drugi do tego komputera. Wi-Fi też działa, ale przy szybkich łączach łatwiej o utratę pakietów,
+a sieć Wi-Fi jest bardziej obciążona.
 
 | Komputer | Uwagi |
 |---|---|
@@ -53,7 +54,7 @@ Jeśli masz już komputer z Linuksem, przejdź do następnej sekcji.
 1. Zapisz „Raspberry Pi OS Lite (64-bit)” na karcie pamięci za pomocą
    [Raspberry Pi Imager](https://www.raspberrypi.com/software/). W ustawieniach Imagera ustaw nazwę użytkownika i hasło
    oraz włącz SSH.
-2. Podłącz Pi kablem LAN do FRITZ!Box i włącz. W FRITZ!Box w Sieć domowa > Sieć (niem. Heimnetz > Netzwerk) edytuj Pi
+2. Podłącz Pi do FRITZ!Box, najlepiej kablem LAN, i włącz (dla Wi-Fi wpisz sieć w Imagerze). W FRITZ!Box w Sieć domowa > Sieć (niem. Heimnetz > Netzwerk) edytuj Pi
    (ołówek) i zaznacz „Zawsze przypisuj temu urządzeniu ten sam adres IPv4”
    („Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen”).
 3. Zaloguj się z własnego komputera (Windows: PowerShell, Mac: Terminal): `ssh użytkownik@IP-Pi`.

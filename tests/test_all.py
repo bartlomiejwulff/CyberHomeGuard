@@ -1265,7 +1265,7 @@ class FritzBox(unittest.TestCase):
         self.srv.wan["Received"] += 200_000_000
         app.engine.stats["unassigned"] += 150_000_000
         m._check_coverage()
-        self.assertIn("75 % sind sichtbar", de_ref(m.coverage_why))
+        self.assertIn("Weitere 75 % lassen sich keinem Gerät zuordnen", de_ref(m.coverage_why))
 
 
 class Others(unittest.TestCase):
