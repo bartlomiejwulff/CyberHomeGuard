@@ -98,7 +98,8 @@ class Fritz(Quiet):
         if action == "X_AVM-DE_GetHostListPath":
             res = "<NewX_AVM-DE_HostListPath>/hosts.xml</NewX_AVM-DE_HostListPath>"
         elif action == "GetInfo":
-            res = "<NewModelName>FRITZ!Box Test</NewModelName><NewSoftwareVersion>8.50</NewSoftwareVersion>"
+            res = ("<NewModelName>FRITZ!Box Test</NewModelName><NewSoftwareVersion>8.50</NewSoftwareVersion>"
+                   f"<NewUpTime>{getattr(self.server, 'uptime', 100000)}</NewUpTime>")
         elif action.startswith("GetTotalBytes"):
             way = action[len("GetTotalBytes"):]
             res = f"<NewTotalBytes{way}>{self.server.wan[way]}</NewTotalBytes{way}>"

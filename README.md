@@ -7,7 +7,7 @@ blocks on request. Made for the home network behind a FRITZ!Box: it runs *next t
 CyberHomeGuard fails, the internet keeps working.
 
 Plain Python without extra packages, no cloud, no telemetry. The only outbound traffic is the daily download of the
-threat lists. Web interface in English, German and Polish.
+threat lists and a short test download for the self check (see below). Web interface in English, German and Polish.
 
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Overview">
@@ -86,8 +86,11 @@ password and evidence files. The old installation is stopped but left in place, 
 
 Many FRITZ!Boxes route running connections past the capture via packet acceleration. CyberHomeGuard then still
 sees who contacts whom, but hardly any volumes. Fix: Help and Info > FRITZ!Box Support > packet acceleration
-inactive. This costs CPU power of the box and only lasts until its next restart. CyberHomeGuard keeps comparing the
-capture with the counters of the box and reports by mail and in the interface when something is missing again.
+inactive. This costs CPU power of the box and only lasts until its next restart. CyberHomeGuard checks this itself: after its
+start, after every restart of the box and when traffic is missing, it downloads 10 MB from speed.cloudflare.com and
+counts how much of it shows up in the capture. If most of it is missing, packet acceleration is on, and you get a mail
+and a note in the interface. If the download arrived completely, the missing rest is harmless (VPN, guest network)
+and there is no note. `self_check = false` under `[module.fritzbox]` turns the check off.
 
 ### Speed and busy interfaces
 

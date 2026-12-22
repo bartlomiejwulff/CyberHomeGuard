@@ -6,7 +6,8 @@ Pokazuje, które urządzenie w sieci domowej, kiedy, dokąd i ile przesyła, zg�
 i na życzenie blokuje. Stworzony dla sieci domowej za FRITZ!Box: działa *obok* routera, nie pomiędzy. Gdy
 CyberHomeGuard przestanie działać, internet działa dalej.
 
-Czysty Python bez dodatkowych pakietów, bez chmury, bez telemetrii. Jedyny ruch na zewnątrz to codzienne pobieranie
+Czysty Python bez dodatkowych pakietów, bez chmury, bez telemetrii. Jedyny ruch na zewnątrz to krótkie pobieranie testowe do
+samosprawdzenia (patrz niżej) i codzienne pobieranie
 list zagrożeń. Interfejs po polsku, niemiecku i angielsku.
 
 <p align="center">
@@ -89,8 +90,11 @@ i pliki dowodowe. Stara instalacja zostaje zatrzymana, ale nie usunięta, więc 
 Wiele routerów FRITZ!Box kieruje trwające połączenia z pominięciem przechwytywania (przyspieszanie pakietów).
 CyberHomeGuard widzi wtedy, kto łączy się z kim, ale prawie nie widzi ilości danych. Rozwiązanie: Pomoc i informacje >
 Wsparcie FRITZ!Box > wyłącz przyspieszanie pakietów (niem. Hilfe und Info > FRITZ!Box-Support > Paketbeschleunigung).
-Kosztuje to moc obliczeniową routera i działa tylko do jego następnego restartu. CyberHomeGuard stale porównuje
-przechwycony ruch z licznikami routera i zgłasza e-mailem oraz w interfejsie, gdy znów czegoś brakuje.
+Kosztuje to moc obliczeniową routera i działa tylko do jego następnego restartu. CyberHomeGuard sprawdza to sam: po
+uruchomieniu, po każdym restarcie routera i gdy brakuje ruchu, pobiera 10 MB z speed.cloudflare.com i liczy, ile z tego
+trafia do przechwytywania. Jeśli brakuje większości, przyspieszanie pakietów jest włączone i dostajesz e-mail oraz
+informację w interfejsie. Jeśli pobieranie dotarło w całości, brakująca reszta jest nieszkodliwa (VPN, sieć dla gości)
+i nie ma żadnej informacji. `self_check = false` w `[module.fritzbox]` wyłącza sprawdzanie.
 
 ### Prędkość i zajęte interfejsy
 

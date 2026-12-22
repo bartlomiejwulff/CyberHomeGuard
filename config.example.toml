@@ -20,6 +20,7 @@ password = ""
 snaplen = 1600             # smaller (e.g. 512) relieves the box, but costs some target names
 interface = "1-lan"        # what fits your box: cyberhomeguard test-fritzbox
 fallback_interface = "3-0" # used for 5 minutes when the interface fails; "" = never (if 3-0 aborts on your box)
+self_check = true          # downloads 10 MB now and then to see whether packet acceleration is on
 
 [module.mail]
 enabled = false

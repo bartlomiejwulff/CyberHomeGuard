@@ -316,7 +316,9 @@ const views = {
       stale && h("div.notice", {}, s.last_packet ? T("ui.no_packets", { when: when(s.last_packet) }) + " " : T("ui.no_packets_yet") + " ",
         s.fault ? s.fault.replace(/[.?]?$/, m => (m || ".") + " ") : "",
         h("button.linkbtn", { onclick: () => go("system") }, T("ui.check_modules"))),
-      s.coverage !== null && s.coverage < 60 && h("div.notice", {}, T("ui.low_coverage", { n: s.coverage }) + " " + s.coverage_why),
+      s.check === "on" ? h("div.notice", {}, T("fb.accel_on"))
+        : s.check !== "ok" && s.coverage !== null && s.coverage < 60 && h("div.notice", {}, T("ui.low_coverage", { n: s.coverage }) + " " + s.coverage_why),
+      s.learning_days > 0 && h("div.notice.calm", {}, T("ui.learning_phase", { n: s.learning_days })),
       s.lag > 30 && h("div.notice", {}, T("ui.lagging", { n: nf(s.lag, 0) })),
       h("div.tiles", {},
         h("div.tile", {}, h("span.small", {}, T("ui.sent")), h("b", {}, bytes(d.up)), h("span.small.muted", {}, delta(d.up, d.up_prev))),

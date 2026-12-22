@@ -711,6 +711,18 @@ class BehaviourAnalysis(unittest.TestCase):
         self.assertEqual(label(out[-1]["domain"], "de"), "6 Adressen ohne Antwort")
         self.assertEqual(fold_unanswered(rows[:3]), rows[:3])
 
+    def test_learning_phase_of_the_installation(self):
+        from cyberhomeguard.web import Api
+        api = Api(self.app)
+        self.assertEqual(api.learning_days(), 14)  # nothing seen yet
+        self.app.store.x("UPDATE device SET first_seen=?", time.time() - 10.5 * 86400)
+        self.w.talk(self.ts, 60, "netflix.com", 0, 0)
+        self.flush()
+        self.app.store.x("UPDATE device SET first_seen=?", time.time() - 10.5 * 86400)
+        self.assertEqual(api.learning_days(), 4)
+        self.app.store.x("UPDATE device SET first_seen=?", time.time() - 20 * 86400)
+        self.assertEqual(api.learning_days(), 0)
+
     def test_profile(self):
         from cyberhomeguard.web import Api
         self.w.talk(self.ts, 60, "netflix.com", 0, 2, port=8883)
@@ -1246,11 +1258,65 @@ class FritzBox(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("packet acceleration inactive", text)
 
-    def test_coverage_warning(self):
+    def checked(self, arrived):
+        """FRITZ!Box module whose self check sees `arrived` of 10 MB (None: the test server cannot be reached)."""
         app = make(self.cfg)
         m, sent = app.modules[0], []
+        app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
+        m.running, m.active, m.check_wait = True, m.interface, 0
+
+        def download(engine):
+            if arrived is None:
+                raise OSError("unreachable")
+            engine.stats["watched"] = arrived
+            return 10_000_000
+        m.download = download
+        return app, m, sent
+
+    def low_coverage(self, app, m):
+        m._check_coverage()
+        for _ in range(2):
+            self.srv.wan["Received"] += 200_000_000
+            app.engine.stats["bytes"] += 8_000_000
+            m._check_coverage()
+
+    def test_self_check_finds_packet_acceleration(self):
+        app, m, sent = self.checked(1_200_000)
+        self.low_coverage(app, m)
+        self.assertEqual((m.check, m.check_pct), ("on", 12))
+        self.assertEqual([s for s, _ in sent], ["FRITZ!Box: Paketbeschleunigung ist an"])  # no second mail about it
+        self.assertIn("Hilfe und Info", sent[0][1])
+        self.assertEqual(app.engine.watch, set())
+
+    def test_self_check_complete_means_nothing_to_do(self):
+        app, m, sent = self.checked(9_900_000)
+        self.low_coverage(app, m)
+        self.assertEqual((m.check, m.coverage, sent), ("ok", 4, []))  # VPN, guest network: no mail
+        self.assertIn("Mitschnitt geprüft", de_ref(m.status))
+
+    def test_self_check_lossy(self):
+        app, m, sent = self.checked(6_000_000)
+        self.low_coverage(app, m)
+        self.assertEqual(m.check, "lossy")
+        self.assertIn("nur 60 %", de_ref(m.coverage_why))
+        self.assertEqual([x for x, _ in sent], ["Hinweis: Mitschnitt nicht vollständig"])
+
+    def test_restart_of_the_box_triggers_a_check(self):
+        app, m, sent = self.checked(9_900_000)
+        self.srv.uptime = 500000
+        m._check_coverage()
+        self.assertIsNone(m._check_due)
+        self.srv.uptime = 30
+        m._check_coverage()
+        self.assertAlmostEqual(m._check_due, time.time() + 300, delta=5)
+        m._check_due = time.time() - 1
+        m._check_coverage()
+        self.assertEqual((m.check, m._check_due), ("ok", None))
+
+    def test_coverage_warning(self):
+        app, m, sent = self.checked(None)
+        sent = []
         app.message = lambda s, t: sent.append(s)
-        m.running, m.active = True, m.interface
         m._check_coverage()
         self.srv.wan = {"Received": 200_000_000 - 1000, "Sent": 0}  # including a 32-bit wrap-around
         app.engine.stats["bytes"] += 190_000_000

@@ -6,8 +6,8 @@ Zeigt, welches Gerät im Heimnetz wann wohin wie viel funkt, meldet Auffälliges
 Gemacht fürs Heimnetz hinter einer FRITZ!Box: läuft *neben* dem Router, nicht dazwischen. Fällt CyberHomeGuard aus,
 läuft das Internet weiter.
 
-Reines Python ohne Zusatzpakete, keine Cloud, keine Telemetrie. Nach außen geht nur der tägliche Abruf der
-Bedrohungslisten. Oberfläche auf Deutsch, Englisch und Polnisch.
+Reines Python ohne Zusatzpakete, keine Cloud, keine Telemetrie. Nach außen gehen nur der tägliche Abruf der
+Bedrohungslisten und ein kurzer Test-Download für die Selbstprüfung (siehe unten). Oberfläche auf Deutsch, Englisch und Polnisch.
 
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Übersicht">
@@ -87,8 +87,11 @@ umgesetzt.
 
 Viele FRITZ!Boxen leiten laufende Verbindungen per Paketbeschleunigung am Mitschnitt vorbei. CyberHomeGuard sieht dann
 zwar, wer mit wem spricht, aber kaum Mengen. Abhilfe: Hilfe und Info > FRITZ!Box-Support > Paketbeschleunigung
-deaktivieren. Das kostet Rechenleistung der Box und hält nur bis zu ihrem nächsten Neustart. CyberHomeGuard vergleicht
-den Mitschnitt laufend mit den Zählern der Box und meldet per Mail und in der Oberfläche, wenn wieder etwas fehlt.
+deaktivieren. Das kostet Rechenleistung der Box und hält nur bis zu ihrem nächsten Neustart. CyberHomeGuard prüft das selbst: nach
+dem Start, nach jedem Neustart der Box und wenn Verkehr fehlt, lädt es 10 MB von speed.cloudflare.com und zählt, wie
+viel davon im Mitschnitt ankommt. Fehlt das meiste, ist die Paketbeschleunigung an, und du bekommst eine Mail und einen
+Hinweis in der Oberfläche. Kam der Download vollständig an, ist der fehlende Rest harmlos (VPN, Gastnetz), und es gibt
+keinen Hinweis. `self_check = false` unter `[module.fritzbox]` schaltet die Prüfung ab.
 
 ### Geschwindigkeit und belegte Schnittstellen
 
