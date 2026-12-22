@@ -24,6 +24,16 @@ SERVICES = {21, 22, 23, 25, 53, 80, 110, 123, 143, 443, 445, 465, 554, 587, 853,
             9000, 9443, 19302, 21116, 21117, 51820}
 
 
+def _dns_blocked(old, blocked, ev):
+    """Blocked state of two lookups of the same name. A bare question (no answer seen) does not count; otherwise one
+    lookup with a usable address means contact was possible."""
+    if old[5].get("question"):
+        return blocked
+    if ev.get("question"):
+        return old[3]
+    return blocked and old[3]
+
+
 class Flow:
     """One connection. how: syn = handshake seen (sure), service = learned service in the house, port = inferred from
     the ports, first = who sent first (UDP), unknown = no clues. answered/refused: reply of the device in the house."""
@@ -220,10 +230,11 @@ class Engine:
             self.on_dns(ts, ip_str(dst), msg["name"], [ip_str(i) for i in msg["ips"]], count=ks == "l",
                         house=ks == "l", rcode=msg["rcode"])
         elif not msg["response"] and ks == "l" and kd == "x":
-            self.on_dns(ts, ip_str(src), msg["name"], [], house=False)
+            self.on_dns(ts, ip_str(src), msg["name"], [], house=False, answer=False)
 
-    def on_dns(self, ts, client, name, ips, blocked=False, count=True, house=True, rcode=0):
-        """Also the input for modules (own DNS, AdGuard). client is an IP as text."""
+    def on_dns(self, ts, client, name, ips, blocked=False, count=True, house=True, rcode=0, answer=True):
+        """Also the input for modules (own DNS, AdGuard). client is an IP as text. answer=False: only the question
+        was seen, the answer is still to come."""
         name = P.clean_host(name.encode("ascii", "ignore"))
         if not name:
             return
@@ -242,16 +253,20 @@ class Engine:
                     self.failed.append((ts, client, name))
             hit = self.threats.host(name)
             if hit:
-                # Blocked means: a filter reported it, or the answer leads nowhere (0.0.0.0 or ::, NXDOMAIN,
-                # REFUSED). Then no contact happened.
-                stopped = blocked or rcode == 3  # NXDOMAIN: the name leads nowhere
+                # No contact if a filter blocked it or the answer holds no usable address: 0.0.0.0 or ::, NXDOMAIN,
+                # REFUSED, or an empty answer. The last one is what AdGuard gives for blocked HTTPS/SVCB lookups
+                # (type 65), which modern devices send next to A/AAAA.
+                usable = [i for i in ips if i not in ("0.0.0.0", "::")]
+                stopped = blocked or rcode == 3 or (answer and not usable)
                 if stopped:
                     self.blocked_names[name] = ts
                     self.blocked_names.move_to_end(name)
                     while len(self.blocked_names) > 20000:
                         self.blocked_names.popitem(last=False)
-                self._hit(client, "domain", name, hit, 53, None, stopped,
-                          ev={"kind": "dns", "time": ts, "name": name, "blocked": stopped})
+                ev = {"kind": "dns", "time": ts, "name": name, "blocked": stopped}
+                if not answer:
+                    ev["question"] = True  # answer still to come: says nothing about blocked or not
+                self._hit(client, "domain", name, hit, 53, None, stopped, ev=ev)
             for ip in ips:
                 self.dns[(client, ip)] = self.dns_any[ip] = name
                 self.dns.move_to_end((client, ip))
@@ -278,7 +293,9 @@ class Engine:
             if port == 53 and old[1] != 53:
                 return  # a real connection counts more than the lookup for it
             if port == 53 and old[1] == 53:
-                blocked = blocked or old[3]  # lookup seen unblocked, answer blocked: blocked
+                if (ev or {}).get("question") and not old[5].get("question"):
+                    return  # the answered lookup says more than a bare question
+                blocked = _dns_blocked(old, blocked, ev or {})
                 ev = {**(ev or {}), "count": old[5].get("count", 1) + 1}
         if old or len(self.hits) < 5000:
             self.hits[key] = (hit, port, name, blocked, way, ev or {})
@@ -293,7 +310,7 @@ class Engine:
                     self.hits[key] = info
                 elif key[1] == "domain" and info[1] == 53 and self.hits[key][1] == 53:
                     new = self.hits[key]
-                    self.hits[key] = (*new[:3], new[3] or info[3], new[4],
+                    self.hits[key] = (*new[:3], _dns_blocked(info, new[3], new[5]), new[4],
                                       {**new[5], "count": new[5].get("count", 1) + info[5].get("count", 1)})
 
     @staticmethod
@@ -401,7 +418,8 @@ class Engine:
             find = lambda c: seen.get(c) or self.reg.by_ip.get(c) or self.reg.lookup(c, now)
             bad, later = [], []
             for (client, kind, indicator), info in hits.items():
-                if kind == "domain" and info[1] == 53 and not info[3]:
+                if kind == "domain" and info[1] == 53 and not info[3] and info[5].get("question"):
+                    # Only the question was seen. Wait for the answer, or for AdGuard's log, which comes late.
                     seen_block = self.blocked_names.get(indicator)
                     if seen_block and abs(seen_block - info[5].get("time", now)) < 600:
                         info = (*info[:3], True, info[4], {**info[5], "blocked": True})

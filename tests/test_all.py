@@ -337,11 +337,9 @@ class Threats(unittest.TestCase):
         self.assertEqual(self.alerts("threat"), [])
         self.assertEqual(self.stopped(), [("evil.example", 2)])
 
-    def test_unblocked_lookup_alerts_after_wait(self):
+    def test_resolved_lookup_alerts_right_away(self):
         self.app.engine.on_dns(T0, "192.168.178.60", "evil.example", ["93.184.216.34"])
-        self.app.engine.flush(T0 + 5)
-        self.assertEqual(self.alerts("threat"), [])
-        self.app.engine.flush(T0 + 60)
+        self.app.engine.flush(T0 + 5)  # a usable address: contact was possible, no need to wait for AdGuard
         self.assertEqual(self.alerts("threat"), [("threat", "evil.example")])
 
     def test_connection_alerts_even_if_lookup_was_blocked(self):
@@ -366,6 +364,30 @@ class Threats(unittest.TestCase):
         self.assertLessEqual(len(self.alerts("suspicious_ip")), 40)
         n = len(self.alerts("suspicious_ip"))
         self.assertEqual(n, 10)
+
+    def test_empty_answers_are_no_contact(self):
+        # AdGuard answers blocked HTTPS lookups (type 65) with an empty NOERROR, the A lookup with 0.0.0.0
+        self.app.engine.on_dns(T0, "192.168.178.60", "evil.example", [])
+        self.app.engine.on_dns(T0 + 1, "192.168.178.60", "evil.example", ["0.0.0.0"])
+        self.app.engine.flush(T0 + 100)
+        self.assertEqual(self.alerts("threat"), [])
+        self.assertEqual(self.stopped(), [("evil.example", 2)])
+
+    def test_question_waits_for_the_answer(self):
+        for answer, alert in ((["0.0.0.0"], []), (["93.184.216.34"], [("threat", "evil.example")])):
+            self.app.store.x("DELETE FROM alert")
+            self.app.engine.on_dns(T0, "192.168.178.60", "evil.example", [], house=False, answer=False)
+            self.app.engine.flush(T0 + 2)
+            self.app.engine.on_dns(T0 + 1, "192.168.178.60", "evil.example", answer)
+            self.app.engine.flush(T0 + 100)
+            self.assertEqual(self.alerts("threat"), alert, answer)
+
+    def test_look_back_ignores_lookups_without_contact(self):
+        self.app.engine.on_dns(T0, "192.168.178.60", "nur-abfrage.example", [])  # e.g. HTTPS type, empty answer
+        self.app.engine.flush(T0 + 10)
+        self.app.threats.replace(parse("new", "Neu", "domains", ["nur-abfrage.example"]))
+        listsmod.Lists("threats", {}, self.app).look_back()
+        self.assertEqual(self.alerts("threat"), [])
 
     def test_look_back_once_and_exception(self):
         self.step(T0, "alt.spaeter-boese.example", 1, 1)

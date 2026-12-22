@@ -80,7 +80,7 @@ are downloaded once a day, the comparison runs locally, nobody learns about your
 | ThreatFox by abuse.ch, optional with your own key | C2 servers with port and malware name |
 
 Lookups that a filter already blocked (AdGuard, the own DNS, or any answer that leads nowhere: 0.0.0.0, ::, NXDOMAIN,
-REFUSED) do not raise an alert, because no contact happened. They are counted under Alerts > Blocked threats. An alert
+REFUSED or an empty answer) do not raise an alert, because no contact happened. They are counted under Alerts > Blocked threats. An alert
 only comes when a watched device (TV, IoT, camera) keeps trying, or when “Also report blocked threats” is on. A real
 connection to a listed domain is always reported, even if the lookup was blocked. New lists are also compared with the
 stored targets of the last weeks.

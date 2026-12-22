@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3
+- Fix: lookups of listed domains that AdGuard answered with an empty answer (blocked HTTPS/SVCB lookups, type 65) were reported as contact. A lookup now only counts as contact if it returned a usable address.
+- A bare question without a seen answer waits for the answer or AdGuard's log; resolved lookups are reported right away.
+- Look back only reports targets with a connection, not lookups alone.
+
 ## 0.5.2
 - Fix: downloads of the machine CyberHomeGuard runs on were mistaken for the capture capturing itself. The capture then switched to 3-0 for good and stopped until a restart. Now only the capture stream from the box counts, and the switch is temporary.
 

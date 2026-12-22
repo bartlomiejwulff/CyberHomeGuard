@@ -138,7 +138,7 @@ class Lists(Module):
             hit = self.app.threats.host(r["host"])
             if hit:
                 found += self.app.rules.past_threat(r["device_id"], r["host"], hit, day_start(r["day"]),
-                                                    r["blocked"] and not r["conns"])
+                                                    not r["conns"])  # only lookups: no contact seen
         self.app.store.set("look_back_day", int(time.time()))
         if found:
             self.log.info("look back: %s hits in stored targets", found)
