@@ -186,9 +186,11 @@ function chart(data, key, days) {
 }
 const days = () => ({ today: 1, 7: 7, 30: 30 })[S.range];
 function charts(series) {
-  return h("div.grid", {},
+  const c = S.status && S.status.coverage;
+  return [h("div.grid", {},
     h("section.card", {}, h("header", {}, h("h2", {}, T("ui.sent"))), chart(series, "up", days())),
-    h("section.card", {}, h("header", {}, h("h2", {}, T("ui.received"))), chart(series, "down", days())));
+    h("section.card", {}, h("header", {}, h("h2", {}, T("ui.received"))), chart(series, "down", days()))),
+    h("p.small.muted.note", {}, T("ui.volume_note") + (c !== null && c !== undefined && c < 95 ? " " + T("ui.volume_note_pct", { n: c }) : ""))];
 }
 function bars(items, name, onclick) {
   const max = Math.max(...items.map(i => i.up), 1);
