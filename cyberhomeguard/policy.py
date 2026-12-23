@@ -6,6 +6,7 @@ import time
 
 from .i18n import msg, ref
 from .names import is_ip_label
+from .rules import shown
 
 log = logging.getLogger("policy")
 MONITOR, ACTION = "monitor", "action"
@@ -98,7 +99,7 @@ class Policy:
                      "open" if action in ("ask", "block") else "new", note, aid)
         if action == "block":
             self.jobs.put((aid, dev["id"], target))
-        elif cfg["mail"]:
+        elif cfg["mail"] and cfg["level"] in shown(self.store.get("values", {})):
             self.notify(aid)
 
     def _auto_count(self):

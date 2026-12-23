@@ -229,11 +229,13 @@ function modeBar() {
       h("button", { "aria-pressed": String(s.mode === v), onclick: () => setMode(v) }, t))));
 }
 const RATE = () => ({ open: T("ui.rate_open"), harmless: T("ui.rate_harmless"), confirmed: T("ui.rate_confirmed") });
+const levelChip = lvl => h("span.chip.chip-" + lvl, {}, T(`level.${lvl}`));
+
 function incidentItem(v, withDevice = true) {
   const single = v.alert !== null, span = v.first < v.last - 90 ? T("ui.span", { a: when(v.first), b: when(v.last) }) : when(v.last);
   const quick = single && v.state === "open";
   return h("li.alert", {},
-    h("div.head", {}, h("span.lvl.lvl-" + v.level, {}, v.title),
+    h("div.head", {}, levelChip(v.level), h("span.lvl.lvl-" + v.level, {}, v.title),
       withDevice && h("button.linkbtn.brk", { onclick: () => openDevice(v.device_id) }, v.device || T("ui.deleted_device")),
       h("span.when.small.muted", {}, span + (v.count > v.alerts ? `, ${nf(v.count, 0)}×` : ""))),
     v.text ? h("p.brk", {}, v.text) : h("p.brk", {}, v.targets.map(label).join(", ") + (v.targets_total > v.targets.length ? T("ui.and_more", { n: v.targets_total - v.targets.length }) : "")),
@@ -288,7 +290,7 @@ function openIncident(id) { S.incident = id; S.tab = "incident"; history.pushSta
 function alertItem(a, withDevice = true) {
   const open = a.state === "open", fresh = a.state === "new";
   return h("li.alert", {},
-    h("div.head", {}, h("span.lvl.lvl-" + a.level, {}, a.title),
+    h("div.head", {}, levelChip(a.level), h("span.lvl.lvl-" + a.level, {}, a.title),
       withDevice && h("button.linkbtn.brk", { onclick: () => openDevice(a.device_id) }, a.device || T("ui.deleted_device")),
       h("span.when.small.muted", {}, when(a.last_ts) + (a.count > 1 ? `, ${nf(a.count, 0)}×` : ""))),
     h("p.brk", {}, a.text), a.note && h("p.small.muted.brk", {}, a.note),
@@ -480,7 +482,9 @@ const views = {
     return [h("div.top", {}, h("h1", {}, T("ui.alerts")), h("div.seg", { role: "group", "aria-label": T("ui.filter") }, [["open", T("ui.open")], ["all", T("ui.all")]].map(([v, t]) =>
       h("button", { "aria-pressed": String(S.filter === v), onclick: () => { S.filter = v; refresh(true); } }, t)))),
       h("section.card", {}, d.incidents.length ? h("ul.rows", {}, d.incidents.map(v => incidentItem(v)))
-        : h("p.empty", {}, S.filter === "open" ? T("ui.no_open_alerts") : T("ui.no_alerts_yet"))),
+        : h("p.empty", {}, S.filter === "open" ? T("ui.no_open_alerts") : T("ui.no_alerts_yet")),
+        d.below ? h("p.small.muted", {}, T("ui.below_threshold", { n: d.below }), " ",
+          h("button.linkbtn", { onclick: () => { S.filter = "all"; refresh(true); } }, T("ui.show_all"))) : null),
       d.incidents.some(v => v.new) && h("div.acts", {}, h("button.btn", { onclick: () => act("alert", { action: "all_seen" }, T("ui.all_marked_seen")) }, T("ui.mark_all_seen"))),
       d.blocked.length ? h("section.card", {}, h("header", {}, h("h2", {}, T("ui.blocked_threats")), h("span.small.muted", {}, T("ui.counted_only"))),
         h("p.small.muted", {}, T("ui.blocked_threats_text")),
@@ -492,7 +496,7 @@ const views = {
 
   async incident() {
     const d = await api("incident?id=" + S.incident), g = d.device;
-    const order = ["critical", "warning", "notice", "info"];
+    const order = ["critical", "warning", "info"];
     const span = d.last - d.first > 90 ? T("ui.span", { a: when(d.first), b: when(d.last) }) : when(d.first);
     const top = d.alerts.reduce((a, b) => order.indexOf(a.level) <= order.indexOf(b.level) ? a : b);
     const note = h("textarea", { rows: 3, maxlength: 2000, placeholder: T("ui.note_placeholder") }); note.value = d.note || "";
@@ -501,6 +505,7 @@ const views = {
       h("div.top", {}, h("h1.brk", {}, (d.alerts.length > 1 ? `${d.alerts.length}× ` : "") + top.title + (sameRule ? "" : T("ui.and_others")))),
       h("p.muted.lead", {}, h("button.linkbtn", { onclick: () => openDevice(g.id) }, g.display || T("ui.deleted_device")),
         ` · ${span}` + (g.ip4 ? ` · ${g.ip4}` : ""), d.rating !== "open" ? [" ", h("span.tag", {}, RATE()[d.rating])] : null),
+      h("div.meaning.meaning-" + top.level, {}, levelChip(top.level), " ", T(`level.${top.level}.meaning`)),
 
       h("div.stack", {}, d.guidance.slice(0, 1).map(x => h("section.card", {},
           h("header", {}, h("h2", {}, d.guidance.length > 1 ? T("ui.guidance_for", { title: x.title }) : T("ui.guidance"))), guide(x))),
@@ -611,14 +616,20 @@ const views = {
           m.name === "mail" && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))))) : h("p.empty", {}, T("ui.no_modules"))),
         await settingsCard(),
         s.modules.some(m => m.name === "fritzfilter") && await fritzfilterCard(),
-        h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rules"))), s.mode === "monitor"
+        h("section.card", {}, h("header", {}, h("h2", {}, T("ui.alerts"))),
+          h("label.field", {}, h("span", {}, T("ui.notify_from")),
+            h("select", { onchange: e => save({ values: { notify_from: e.target.value } }) }, ["critical", "warning", "info"].map(l =>
+              h("option", { value: l, selected: (d.values.notify_from || "warning") === l }, T(`ui.notify_${l}`)))),
+            h("small.help", {}, T("ui.notify_help"))),
+          h("ul.levels", {}, ["critical", "warning", "info"].map(l => h("li", {}, levelChip(l), " ", T(`level.${l}.meaning`)))),
+          h("details.cfg", {}, h("summary", {}, T("ui.rules_detail")), h("p.small.muted", {}, T("ui.rules_mail_note")), s.mode === "monitor"
           ? h("p.small.muted", {}, T("ui.rules_monitor")) : null,
           h("ul.rows", {}, Object.entries(d.rules).map(([k, r]) => h("li.rule", {},
-            h("div", {}, h("label.lvl.lvl-" + r.level, {}, r.title), h("div.small.muted", {}, r.info)),
+            h("div", {}, levelChip(r.level), " ", h("label.lvl.lvl-" + r.level, {}, r.title), h("div.small.muted", {}, r.info)),
             h("select", { "aria-label": T("ui.reaction", { title: r.title }), onchange: e => save({ rules: { [k]: e.target.value === "off" ? { enabled: false } : { enabled: true, action: e.target.value } } }) },
               [["off", T("ui.off")], ["report", T("ui.report_only")], ["ask", T("ui.propose_block")], ["block", T("ui.block_auto")]].map(([v, t]) =>
                 h("option", { value: v, selected: v === (r.enabled ? r.action : "off") }, t))),
-            h("label.check", {}, h("input", { type: "checkbox", checked: r.mail, onchange: e => save({ rules: { [k]: { mail: e.target.checked } } }) }), T("ui.mail")))))),
+            h("label.check", {}, h("input", { type: "checkbox", checked: r.mail, onchange: e => save({ rules: { [k]: { mail: e.target.checked } } }) }), T("ui.mail"))))))),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.thresholds"))),
           h("div.grid", {}, num("upload_min_mb", T("ui.upload_min")), num("upload_factor", T("ui.upload_factor")),
             num("max_targets", T("ui.max_targets")), num("new_target_upload_mb", T("ui.new_target_upload")),

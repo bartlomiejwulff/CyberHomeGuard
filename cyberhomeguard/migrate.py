@@ -20,7 +20,7 @@ RULES = {"bedrohung": "threat", "bedrohung_gesperrt": "threat_blocked", "verdaec
          "wurm_port": "worm_port", "zufallsnamen": "random_names", "viele_ziele": "many_targets", "takt": "beacon",
          "neues_geraet": "new_device", "strenge_liste": "strict_list", "dns_umgehung": "dns_bypass",
          "tracker": "tracker", "upload": "upload", "neues_ziel": "new_target", "ziel_ohne_dns": "ip_without_dns"}
-LEVELS = {"kritisch": "critical", "warnung": "warning", "hinweis": "notice", "info": "info"}
+LEVELS = {"kritisch": "critical", "warnung": "warning", "hinweis": "info", "info": "info"}
 STATES = {"neu": "new", "offen": "open", "erledigt": "done", "gesperrt": "blocked"}
 CATEGORIES = {"kamera": "camera", "handy": "phone", "netzwerk": "network", "unbekannt": "unknown"}
 BLOCK_STATES = {"aktiv": "active", "fehler": "error", "aufgehoben": "released"}

@@ -1615,16 +1615,76 @@ class Others(unittest.TestCase):
         app = make({"mail": {"server": "127.0.0.1", "port": srv.server_address[1], "encryption": "none",
                              "from": "hw@example.org", "to": "ich@example.org", "batch_s": 0}}, learn_days=1)
         app.store.set("installed", T0 - 10 * 86400)
+        app.store.set("values", {"notify_from": "info"})  # new devices are information
         app.modules[0].start()
         app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "TV\r\nBcc: boese@example.org"}])
         sim.World(app.engine).talk(T0, 60, "netflix.com", 1, 1)
         app.engine.flush(T0 + 10)
         wait(lambda: srv.mails)
         m = email.message_from_bytes(srv.mails[0], policy=email.policy.default)
-        self.assertIn("Neues Gerät", m["Subject"])
+        self.assertIn("Info: Neues Gerät", m["Subject"])
+        self.assertIn("Kein Grund zur Sorge", m.get_content())
         self.assertIsNone(m["Bcc"])
         self.assertIn("192.168.178.60", m.get_content())
         self.assertEqual(app.report(7)[0], "Wochenbericht")
+
+
+class Levels(unittest.TestCase):
+    """Three levels, and one setting from which level on the user hears about it."""
+    def setUp(self):
+        self.app = make(learn_days=1)
+        self.sent = []
+        self.app.notify = lambda aid: self.sent.append(self.app.store.one("SELECT rule, level FROM alert WHERE id=?", aid))
+        self.app.policy.notify = self.app.notify
+        self.app.store.set("installed", T0 - 10 * 86400)
+        from cyberhomeguard.web import Api
+        self.api = Api(self.app)
+
+    def alerts(self):
+        self.app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "TV"}])
+        sim.World(self.app.engine).talk(T0, 60, "netflix.com", 1, 1)  # new device: info
+        self.app.engine.flush(T0 + 10)
+        self.app.threats.replace(parse("d", "Test", "domains", ["c2.demo-botnet.example"]))
+        sim.World(self.app.engine).talk(T0 + 20, 60, "c2.demo-botnet.example", 0, 0)  # threat: critical
+        self.app.engine.flush(T0 + 80)
+
+    def test_three_levels(self):
+        from cyberhomeguard.rules import LEVELS, RULES
+        self.assertEqual(LEVELS, ("critical", "warning", "info"))
+        self.assertEqual({r["level"] for r in RULES.values()}, set(LEVELS))
+        self.assertEqual((RULES["threat"]["level"], RULES["scan"]["level"], RULES["tracker"]["level"]),
+                         ("critical", "warning", "info"))
+        for lvl in LEVELS:
+            for lang in ("en", "de", "pl"):
+                self.assertIn(f"level.{lvl}.meaning", i18n.catalog(lang))
+
+    def test_from_warning_on_by_default(self):
+        self.alerts()
+        self.assertEqual([r["rule"] for r in self.sent], ["threat"])  # no mail about the new device
+        self.assertEqual(self.api.get_status({})["new"], 1)
+        listed = self.api.get_alerts({})
+        self.assertEqual(([v["rule"] for v in listed["incidents"]], listed["below"]), (["threat"], 1))
+        self.assertEqual(len(self.api.get_alerts({"filter": "all"})["incidents"]), 2)
+
+    def test_everything_from_info_on(self):
+        self.api.post_settings({"values": {"notify_from": "info"}})
+        self.alerts()
+        self.assertEqual(sorted(r["rule"] for r in self.sent), ["new_device", "threat"])
+        self.assertEqual((self.api.get_status({})["new"], self.api.get_alerts({})["below"]), (2, 0))
+
+    def test_only_critical(self):
+        self.api.post_settings({"values": {"notify_from": "critical"}})
+        self.alerts()
+        self.assertEqual([r["rule"] for r in self.sent], ["threat"])
+        with self.assertRaises(Exception):
+            self.api.post_settings({"values": {"notify_from": "laut"}})
+
+    def test_old_notices_become_info(self):
+        self.app.store.x("INSERT INTO alert(ts, last_ts, device_id, rule, level, text, state) "
+                         "VALUES(1, 1, 1, 'beacon', 'notice', '', 'new')")
+        self.app.store.db.execute("UPDATE alert SET level='info' WHERE level='notice'")  # what Store() does on start
+        self.assertIn("UPDATE alert SET level='info' WHERE level='notice'", open(__import__("cyberhomeguard.store").store.__file__).read())
+        self.assertEqual(self.app.store.one("SELECT level FROM alert WHERE rule='beacon'")["level"], "info")
 
 
 class Web(unittest.TestCase):

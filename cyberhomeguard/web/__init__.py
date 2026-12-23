@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .. import __version__, config, i18n, ipinfo, playbook
 from ..names import CATEGORIES, base_domain
 from ..policy import UI, PolicyError
-from ..rules import DEFAULTS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR
+from ..rules import DEFAULTS, LEVELS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR, shown
 from ..store import day_start, local_day
 from .. import module
 
@@ -151,7 +151,7 @@ class Api:
                 "setup": self.store.get("setup"),
                 "learning_days": self.learning_days(),
                 "open": self.store.one("SELECT count(*) n FROM alert WHERE state='open'")["n"],
-                "new": self.store.one("SELECT count(DISTINCT incident) n FROM alert WHERE state IN ('new','open')")["n"],
+                "new": self.store.one(f"SELECT count(DISTINCT incident) n FROM alert a WHERE {self.wanted()}")["n"],
                 "blocks": len(p.active()), "device_blockable": bool(p.blocker(None)),
                 "domain_blockable": bool(p.blocker("x.de")), "categories": list(CATEGORIES), "language": self.app.lang,
                 "modules": [{"name": m.name, "title": i18n.catalog(self.lang).get("module." + m.name, m.title), "ok": m.ready, "status": self.text(m.status),
@@ -195,7 +195,7 @@ class Api:
                 "active": self.store.one("SELECT count(DISTINCT device_id) n FROM traffic WHERE hour>=?", hour0)["n"],
                 "blocked": self.store.one("SELECT coalesce(sum(blocked),0) n FROM target WHERE day>=?", first)["n"],
                 "trackers": self.tracker_count(first),
-                "incidents": self.incidents("state IN ('new','open')", 5, severity=True)}
+                "incidents": self.incidents(self.wanted(), 5, severity=True)}
 
     def tracker_count(self, first):
         from ..names import matches
@@ -290,15 +290,25 @@ class Api:
                                "LEFT JOIN device d ON d.id=g.device_id WHERE g.day>=? GROUP BY g.device_id, g.domain "
                                "ORDER BY n DESC LIMIT 100", since)
         everything = q.get("filter") == "all"
-        return {"incidents": self.incidents("1=1" if everything else "state IN ('new','open')", 200,
-                                            severity=not everything), "blocked": stopped}
+        below = 0 if everything else self.store.one(
+            "SELECT count(DISTINCT incident) n FROM alert a WHERE state='new' AND incident NOT IN "
+            f"(SELECT incident FROM alert a WHERE {self.wanted()})")["n"]
+        return {"incidents": self.incidents("1=1" if everything else self.wanted(), 200, severity=not everything),
+                "blocked": stopped, "below": below}
+
+    def wanted(self):
+        """SQL condition for the alerts the user wants to see first: new or open from the chosen level on;
+        open ones (a decision is waiting) always."""
+        levels = ",".join(f"'{lvl}'" for lvl in shown({**DEFAULTS, **self.store.get("values", {})}))
+        return f"(a.state='open' OR (a.state='new' AND a.level IN ({levels})))"
 
     # ---------------------------------------------------------------- incidents
 
     def incidents(self, where, limit, *args, severity=False):
         """Summary per incident. where applies to the alerts; an incident counts if one of them matches."""
+        where = re.sub(r"(?<![.\w])state", "a.state", where)  # outside the f-string: Python 3.11
         ids = [r["incident"] for r in self.store.q(
-            f"SELECT a.incident, max(a.last_ts) t FROM alert a WHERE {where.replace('state', 'a.state')} "
+            f"SELECT a.incident, max(a.last_ts) t FROM alert a WHERE {where} "
             f"GROUP BY a.incident ORDER BY max(a.state='open') DESC, "
             f"{SEVERITY if severity else ''}"
             f"t DESC LIMIT {int(limit)}", *args)]
@@ -527,7 +537,9 @@ class Api:
                 val[k] = [x for x in v if x in CATEGORIES]
             elif k in ("evidence", "report_blocked"):
                 val[k] = bool(v)
-            elif k in DEFAULTS and isinstance(v, (int, float)) and 1 <= v <= 100000:
+            elif k == "notify_from" and v in LEVELS:
+                val[k] = v
+            elif k in DEFAULTS and isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= 100000:
                 val[k] = v
             else:
                 raise ApiError("err.invalid_value")

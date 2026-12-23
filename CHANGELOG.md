@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+- Three clear levels: critical, warning, info ("notice" became "info"). Each comes with a coloured label and a plain sentence in the interface and in mails, so that information does not read like an attack.
+- One setting "Notify me from" (System > Alerts; default: warning) decides which alerts are mailed and counted. Everything below is still recorded and appears under Alerts > All; open decisions are always shown. The single rules moved into a folded "advanced" section.
+- Mail subjects start with the level, e.g. "Critical: Known threat: Samsung-TV".
+- Note: with the default, new devices and open port forwardings (both info) are no longer mailed; set "Everything, including info" to keep that.
+
 ## 0.9.2
 - Below the charts: volumes are estimates from the capture, rather a bit too low, no meter for data usage; with the share of traffic currently captured and where the FRITZ!Box shows exact totals.
 

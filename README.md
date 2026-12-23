@@ -150,6 +150,18 @@ locked. A verdict is only given if the start of a connection was captured withou
 
 Not detected: brand-new C2 servers, malicious code behind large cloud services, attacks between devices in the home network.
 
+## Levels
+
+Every alert has one of three levels, each with a plain sentence in the interface and in mails:
+
+| Level | Meaning |
+|---|---|
+| Critical | Probably a real problem. Please act now. (known threat, malware pattern) |
+| Warning | Unusual, but often harmless. Worth a look. (scan, password guessing, unusual upload) |
+| Info | No reason to worry, just for your information. (new device, new target, tracker) |
+
+System > Alerts > “Notify me from” decides from which level on you get mails and the counter counts (default: warning). Everything below is still recorded and appears under Alerts > All.
+
 ## Incidents
 
 Whatever stands out on a device in quick succession becomes an **incident**; the same rule on the same device joins the

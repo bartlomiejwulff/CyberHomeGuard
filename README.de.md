@@ -155,6 +155,18 @@ wurde (`snaplen = 1600`).
 
 Nicht erkannt werden: brandneue C2-Server, Schadcode hinter großen Cloud-Diensten, Angriffe zwischen Geräten im Heimnetz.
 
+## Stufen
+
+Jeder Alarm hat eine von drei Stufen, jeweils mit einem Satz in Alltagssprache in der Oberfläche und in Mails:
+
+| Stufe | Bedeutung |
+|---|---|
+| Kritisch | Wahrscheinlich ein echtes Problem. Bitte jetzt handeln. (bekannte Bedrohung, Schadmuster) |
+| Warnung | Ungewöhnlich, aber oft harmlos. Ein Blick lohnt sich. (Scan, Passwortraten, ungewöhnlicher Upload) |
+| Info | Kein Grund zur Sorge, nur zur Information. (neues Gerät, neues Ziel, Tracker) |
+
+Unter System > Alarme > „Benachrichtigen ab“ stellst du ein, ab welcher Stufe Mails kommen und der Zähler zählt (Standard: Warnung). Alles darunter wird trotzdem aufgezeichnet und steht unter Alarme > Alle.
+
 ## Vorfälle
 
 Was an einem Gerät kurz hintereinander auffällt, wird zu einem **Vorfall**; dieselbe Regel am selben Gerät kommt zum
