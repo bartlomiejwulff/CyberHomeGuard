@@ -809,6 +809,8 @@
  "ui.version": "Wersja {v}, działa od {since}. Przeanalizowano pakiety: {packets} i zapytania DNS: {dns}.",
  "ui.via_dns": "przez DNS",
  "ui.volume": "Ilość",
+ "ui.volume_note": "Ilości pochodzą z przechwytywania i są szacunkowe, raczej nieco zaniżone: CyberHomeGuard nie jest licznikiem zużycia. Dokładne sumy pokazuje FRITZ!Box w Internet > Monitor online > Licznik online.",
+ "ui.volume_note_pct": "Obecnie przechwytywane jest około {n} % ruchu internetowego.",
  "ui.vs_before": "{p}% wobec poprzedniego okresu",
  "ui.vs_yesterday": "{p}% wobec wczoraj",
  "ui.what_now": "Co teraz",

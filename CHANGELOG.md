@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.2
+- Below the charts: volumes are estimates from the capture, rather a bit too low, no meter for data usage; with the share of traffic currently captured and where the FRITZ!Box shows exact totals.
+
 ## 0.9.1
 - System > Modules: the button for a test mail sits with the mail module instead of below all modules.
 - Module names are translated (e.g. "Bedrohungslisten" instead of "Threat lists").

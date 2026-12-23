@@ -809,6 +809,8 @@
  "ui.version": "Version {v}, running since {since}. {packets} packets and {dns} DNS lookups evaluated.",
  "ui.via_dns": "via DNS",
  "ui.volume": "Volume",
+ "ui.volume_note": "Volumes come from the capture and are estimates, rather a bit too low: CyberHomeGuard is no meter for data usage. The FRITZ!Box shows exact totals under Internet > Online Monitor > Online Counter.",
+ "ui.volume_note_pct": "Currently about {n} % of the internet traffic is captured.",
  "ui.vs_before": "{p} % vs. before",
  "ui.vs_yesterday": "{p} % vs. yesterday",
  "ui.what_now": "What now",
