@@ -306,8 +306,9 @@ class Api:
 
     def incidents(self, where, limit, *args, severity=False):
         """Summary per incident. where applies to the alerts; an incident counts if one of them matches."""
+        where = re.sub(r"(?<![.\w])state", "a.state", where)  # outside the f-string: Python 3.11
         ids = [r["incident"] for r in self.store.q(
-            f"SELECT a.incident, max(a.last_ts) t FROM alert a WHERE {re.sub(r'(?<![.\w])state', 'a.state', where)} "
+            f"SELECT a.incident, max(a.last_ts) t FROM alert a WHERE {where} "
             f"GROUP BY a.incident ORDER BY max(a.state='open') DESC, "
             f"{SEVERITY if severity else ''}"
             f"t DESC LIMIT {int(limit)}", *args)]
