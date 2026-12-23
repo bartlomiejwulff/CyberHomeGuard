@@ -11,7 +11,7 @@ from email.utils import formatdate, make_msgid
 from ..i18n import ref, t
 from . import Module, secret
 
-_RANK = {"critical": 0, "warning": 1, "notice": 2, "info": 3}
+_RANK = {"critical": 0, "warning": 1, "info": 2}
 
 
 def detail_lines(a, lang):
@@ -72,12 +72,13 @@ class Mail(Module):
         lang = self.lang
         alerts = sorted(alerts, key=lambda a: _RANK.get(a["level"], 9))
         first = alerts[0]
-        subject = f"{first['title']}: {first['device']}"
+        subject = f"{t(lang, 'level.' + first['level'])}: {first['title']}: {first['device']}"
         if len(alerts) > 1:
             subject += t(lang, "mail.more", n=len(alerts) - 1)
         parts = []
         for a in alerts[:50]:
-            lines = [f"{a['title']} – {a['device']}", a["text"], t(lang, "mail.time", time=a["time"])]
+            lines = [f"{t(lang, 'level.' + a['level'])}: {a['title']} – {a['device']}", t(lang, f"level.{a['level']}.meaning"),
+                     a["text"], t(lang, "mail.time", time=a["time"])]
             lines += detail_lines(a, lang)
             if a["note"]:
                 lines.append(a["note"])

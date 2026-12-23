@@ -17,37 +17,43 @@ log = logging.getLogger("rules")
 _R = lambda level, action, scope, mail: dict(level=level, action=action, scope=scope, mail=mail)
 RULES = {
     "threat": _R("critical", "ask", "target", True),
-    "threat_blocked": _R("notice", "report", "device", False),
+    "threat_blocked": _R("info", "report", "device", False),
     "suspicious_ip": _R("warning", "report", "device", True),
     "malware_pattern": _R("critical", "ask", "device", True),
     "cleartext_password": _R("warning", "report", "target", True),
     "wrong_protocol": _R("warning", "report", "target", True),
     "dns_tunnel": _R("warning", "report", "device", True),
-    "cleartext_data": _R("notice", "report", "target", False),
-    "certificate": _R("notice", "report", "target", False),
-    "new_software": _R("notice", "report", "device", False),
-    "reachable": _R("notice", "report", "device", True),
+    "cleartext_data": _R("info", "report", "target", False),
+    "certificate": _R("info", "report", "target", False),
+    "new_software": _R("info", "report", "device", False),
+    "reachable": _R("info", "report", "device", True),
     "worm_port": _R("warning", "report", "device", True),
     "random_names": _R("warning", "report", "device", True),
     "many_targets": _R("warning", "report", "device", True),
-    "beacon": _R("notice", "report", "target", False),
+    "beacon": _R("info", "report", "target", False),
     "new_device": _R("info", "report", "device", True),
     "strict_list": _R("critical", "ask", "target", True),
     "dns_bypass": _R("warning", "report", "device", True),
-    "tracker": _R("notice", "ask", "target", False),
+    "tracker": _R("info", "ask", "target", False),
     "upload": _R("warning", "report", "device", True),
-    "new_target": _R("notice", "report", "target", False),
-    "ip_without_dns": _R("notice", "report", "device", False),
+    "new_target": _R("info", "report", "target", False),
+    "ip_without_dns": _R("info", "report", "device", False),
     "scan": _R("warning", "report", "device", True),
     "password_guessing": _R("warning", "report", "device", True),
     "upload_new_target": _R("warning", "report", "target", True),
-    "new_port": _R("notice", "report", "device", False),
+    "new_port": _R("info", "report", "device", False),
 }
-LEVELS = ("critical", "warning", "notice", "info")
+LEVELS = ("critical", "warning", "info")  # before 0.9.3 there was also "notice"; it is "info" now
 RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
+
+
+def shown(values):
+    """Levels the user wants to hear about: from "notify_from" up (critical first)."""
+    limit = RANK.get(values.get("notify_from", "warning"), 1)
+    return [lvl for lvl in LEVELS if RANK[lvl] <= limit]
 DEFAULTS = {"categories": ["tv", "iot", "camera", "unknown"], "upload_min_mb": 50, "upload_factor": 3,
             "max_targets": 150, "evidence": True, "report_blocked": False, "content_categories": ["tv", "iot", "camera"],
-            "block_minutes": 60, "new_target_upload_mb": 20}
+            "block_minutes": 60, "new_target_upload_mb": 20, "notify_from": "warning"}
 BLOCKED_PER_DAY, BLOCKED_DOMAINS = 30, 3  # from here on, blocked attempts by a watched device are worth a notice
 # Normal behaviour: a device's own usual number of addresses per hour counts once it has this many hours of history.
 # From then on an alert comes at TARGET_FACTOR times its usual maximum, but not below TARGET_FLOOR.

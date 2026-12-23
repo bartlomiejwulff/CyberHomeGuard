@@ -158,6 +158,18 @@ zamknięta. Ocena jest wydawana tylko wtedy, gdy początek połączenia został 
 Nie są wykrywane: zupełnie nowe serwery C2, złośliwy kod za dużymi usługami chmurowymi, ataki między urządzeniami
 w sieci domowej.
 
+## Poziomy
+
+Każdy alarm ma jeden z trzech poziomów, każdy z prostym zdaniem w interfejsie i w e-mailach:
+
+| Poziom | Znaczenie |
+|---|---|
+| Krytyczny | Prawdopodobnie prawdziwy problem. Działaj teraz. (znane zagrożenie, wzorzec złośliwego oprogramowania) |
+| Ostrzeżenie | Nietypowe, ale często nieszkodliwe. Warto rzucić okiem. (skanowanie, zgadywanie haseł, nietypowe wysyłanie) |
+| Info | Nie ma powodu do obaw, tylko dla informacji. (nowe urządzenie, nowy cel, tracker) |
+
+W System > Alarmy > „Powiadamiaj od” ustawiasz, od którego poziomu przychodzą e-maile i liczy licznik (domyślnie: ostrzeżenie). Wszystko poniżej jest nadal zapisywane i widoczne w Alarmy > Wszystkie.
+
 ## Incydenty
 
 To, co na jednym urządzeniu wyróżnia się w krótkich odstępach, staje się **incydentem**; ta sama reguła na tym samym
