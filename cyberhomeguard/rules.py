@@ -308,7 +308,9 @@ class Rules:
             key = {53: "alert.dns_bypass_plain", 853: "alert.dns_bypass_dot"}.get(e.port, "alert.dns_bypass_doh")
             self._alert("dns_bypass", d, e.host, msg(key, host=e.host), now, rules, ev)
             raised = True
-        if watched and matches(e.host, self.trackers):
+        if watched and e.remote and matches(e.host, self.trackers):
+            # only a real connection: a lookup alone is no contact, and a filter may have answered it emptily
+            # (AdGuard does so for HTTPS/SVCB lookups, type 65); if it was answered, the connection follows
             self._alert("tracker", d, e.host, msg("alert.tracker", host=e.host), now, rules, ev)
             raised = True
 

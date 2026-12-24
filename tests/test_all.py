@@ -1020,6 +1020,18 @@ class Modes(unittest.TestCase):
     def alert(self):
         return self.app.store.one("SELECT * FROM alert ORDER BY id DESC LIMIT 1")
 
+    def test_tracker_only_with_a_connection(self):
+        # Reported: AdGuard blocked rtb-config.samsungads.com, the TV still got a tracker alert. Its HTTPS lookup
+        # (type 65) is answered emptily, the A lookup with 0.0.0.0; no connection follows.
+        e, tv = self.app.engine, "192.168.178.60"
+        e.on_dns(T0 + 60, tv, "rtb-config.samsungads.com", [])
+        e.on_dns(T0 + 60, tv, "rtb-config.samsungads.com", ["0.0.0.0"])
+        e.on_dns(T0 + 61, tv, "rtb-config.samsungads.com", [], blocked=True)  # AdGuard's query log
+        e.flush(T0 + 70)
+        self.assertIsNone(self.app.store.one("SELECT * FROM alert WHERE rule='tracker'"))
+        self.track(T0 + 120)  # not blocked: the TV connects
+        self.assertEqual(self.alert()["rule"], "tracker")
+
     def test_monitor_never_acts(self):
         self.app.store.set("rules", {"tracker": {"action": "block"}})
         self.track(T0 + 60)
