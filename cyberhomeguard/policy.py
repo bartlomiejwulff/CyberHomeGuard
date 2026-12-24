@@ -78,7 +78,9 @@ class Policy:
 
     def on_alert(self, aid, cfg, dev, domain):
         target = domain if cfg["scope"] == "target" else None
-        what = ref("what.domain", domain=domain) if target else ref("what.device")
+        b = self.blocker(target) if target else None
+        what = (ref("what.domain" if getattr(b, "per_device", True) else "what.domain_all", domain=domain) if target
+                else ref("what.device"))
         action = cfg["action"]
         if action != "report" and dev["protected"]:
             action, note = "report", msg("note.protected")

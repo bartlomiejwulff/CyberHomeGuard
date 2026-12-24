@@ -20,7 +20,8 @@ from cyberhomeguard.behaviour import rhythm
 from cyberhomeguard.module import lists as listsmod
 from cyberhomeguard.policy import UI as UI_WHO, PolicyError
 from cyberhomeguard.app import render_ref
-from cyberhomeguard.i18n import label, render
+from cyberhomeguard.i18n import label, ref, render
+from cyberhomeguard.module.adguard import MARK
 from cyberhomeguard.threats import parse
 from tests import mocks
 
@@ -1609,6 +1610,45 @@ class Others(unittest.TestCase):
         self.assertEqual(srv.rules[-1], "||ads.example.com^$client='192.168.178.60'")
         app.policy.release(bid)
         self.assertEqual(srv.rules, ["||meins.de^"])
+        m.stop()
+
+    def test_adguard_behind_the_fritzbox(self):
+        # Reported: AdGuard is the upstream of the FRITZ!Box, devices ask the box. AdGuard's log only shows the box
+        # (192.168.178.1), so rules per device ($client) would never apply.
+        log = [{"time": f"2026-12-24T07:29:{i:02d}.086+01:00", "client": "192.168.178.1", "reason": "FilteredBlackList",
+                "question": {"name": "rtb-config.samsungads.com", "type": "AAAA"}, "answer": []} for i in range(55)]
+        srv = mocks.serve(mocks.AdGuard, rules=["||meins.de^"], log=[])
+        app = make({"adguard": {"url": f"http://127.0.0.1:{srv.server_address[1]}", "interval_s": 0.05}})
+        app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Samsung-TV"},
+                                   {"ip": "192.168.178.71", "mac": "02:00:00:00:01:47", "name": "ESP-Sensor"}])
+        sim.World(app.engine).talk(T0, 60, "netflix.com", 0, 0)
+        sim.World(app.engine).talk(T0, 71, "tuya.com", 0, 0)
+        app.engine.flush(T0 + 10)
+        devs = {d["hostname"]: d["id"] for d in app.store.q("SELECT * FROM device")}
+        m = app.modules[0]
+        m.routers = lambda: {"192.168.178.1"}
+        m.start()
+        wait(lambda: m.ready)
+        app.policy.set_mode("action")
+        tv = app.policy.block(devs["Samsung-TV"], "rtb-config.samsungads.com", None, "ui")
+        self.assertEqual(srv.rules[-1], "||rtb-config.samsungads.com^$client='192.168.178.60'")  # not known yet
+        srv.log = log  # now the log shows: everything comes from the box
+        wait(lambda: m.forwarded)
+        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # rewritten so it applies
+        self.assertIn("für alle Geräte", de_ref(m.status))
+        n = app.engine.stats["dns"]
+        srv.log = [dict(r, time=r["time"].replace("07:29", "07:31")) for r in log] + log
+        time.sleep(.3)
+        self.assertEqual(app.engine.stats["dns"], n)  # the box asks for the house: the capture sees who asked the box
+        sensor = app.policy.block(devs["ESP-Sensor"], "rtb-config.samsungads.com", None, "ui")
+        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # one rule for both
+        app.policy.release(tv)
+        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # the sensor still has it
+        app.policy.release(sensor)
+        self.assertEqual(srv.rules, ["||meins.de^"])
+        # what the interface says about a proposal: for all devices
+        self.assertIn("für alle Geräte", de_ref(ref("what.domain_all", domain="x.de")))
+        self.assertFalse(app.policy.blocker("x.de").per_device)
         m.stop()
 
     def test_dns_server(self):

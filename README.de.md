@@ -197,7 +197,7 @@ Netzbetreiber und Land kommen aus der Datenbank von [iptoasn.com](https://iptoas
 | webhook | Alarme als JSON, z. B. für Home Assistant | optional |
 | fritzfilter | Domains über den DNS-Filter der FRITZ!Box sperren (FRITZ!OS 8.50+), für alle Geräte | optional |
 
-Einzelne Domains sperren geht mit `dns`, `adguard` oder `fritzfilter`. Mit `fritzfilter` stellt CyberHomeGuard eine kleine Liste der gesperrten Domains unter seiner eigenen Adresse bereit; die FRITZ!Box holt sie als eine ihrer DNS-Filterlisten ab. Unter System > FRITZ!Box-DNS-Filter prüft CyberHomeGuard, ob deine Box den Filter hat, und zeigt, wie man die Liste einmalig einbindet. Eigene Module: von `cyberhomeguard.module.Module` ableiten
+Einzelne Domains sperren geht mit `dns`, `adguard` oder `fritzfilter`. Ist AdGuard Home als Upstream der FRITZ!Box eingetragen (die Geräte fragen die Box), sieht AdGuard nur die Box; CyberHomeGuard erkennt das und sperrt dann für alle Geräte statt für eines. Mit `fritzfilter` stellt CyberHomeGuard eine kleine Liste der gesperrten Domains unter seiner eigenen Adresse bereit; die FRITZ!Box holt sie als eine ihrer DNS-Filterlisten ab. Unter System > FRITZ!Box-DNS-Filter prüft CyberHomeGuard, ob deine Box den Filter hat, und zeigt, wie man die Liste einmalig einbindet. Eigene Module: von `cyberhomeguard.module.Module` ableiten
 und mit `[module.name]` und `class = "paket.datei:Klasse"` einbinden.
 
 ## Was es nicht kann

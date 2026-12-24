@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.6
+- AdGuard Home as upstream of the FRITZ!Box: AdGuard then only sees the box as client, and blocks per device (`$client=…`) never applied. CyberHomeGuard now recognises this from the query log (80 % of the recent lookups from the router) and sets blocks for all devices instead, so that they apply; existing blocks are rewritten. The module status and block proposals say "for all devices". Lookups that the box makes for the house are no longer counted for the box; the capture sees which device asked.
+
 ## 0.9.5
 - Fix: a tracker domain blocked by AdGuard still gave "usage measurement" for the device. AdGuard answers blocked HTTPS lookups (type 65, sent by modern TVs next to A/AAAA) with an empty answer, which counted as a normal lookup. A tracker alert now needs a real connection; a lookup alone is no contact.
 
