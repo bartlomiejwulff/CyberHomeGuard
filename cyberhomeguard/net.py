@@ -1,0 +1,49 @@
+"""Where the router is, without assuming one particular home network."""
+import ipaddress
+import socket
+import struct
+
+
+def gateways():
+    """Default gateways of this computer (IPv4), normally the FRITZ!Box."""
+    out = []
+    try:
+        with open("/proc/net/route") as f:
+            for line in f.read().splitlines()[1:]:
+                p = line.split()
+                if len(p) > 3 and p[1] == "00000000" and p[2] != "00000000" and int(p[3], 16) & 2:
+                    ip = socket.inet_ntoa(struct.pack("<I", int(p[2], 16)))
+                    if ip not in out:
+                        out.append(ip)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def default_router():
+    """Suggestion for the address of the FRITZ!Box: the default gateway, otherwise the name every FRITZ!Box answers to."""
+    g = gateways()
+    return g[0] if g else "fritz.box"
+
+
+def addresses(host):
+    """IP addresses of a host given by address or name ("fritz.box"); empty if it cannot be resolved."""
+    host = (host or "").strip().strip("[]")
+    if not host:
+        return set()
+    try:
+        return {str(ipaddress.ip_address(host))}
+    except ValueError:
+        pass
+    try:
+        return {i[4][0] for i in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)}
+    except (OSError, UnicodeError):
+        return set()
+
+
+def router_ips(cfg):
+    """All addresses under which the router may appear: the gateways and the FRITZ!Box from the configuration."""
+    host = ((cfg.get("module") or {}).get("fritzbox") or {}).get("host", "")
+    if host and not host.startswith("[") and host.count(":") == 1:
+        host = host.split(":")[0]  # host:port
+    return set(gateways()) | addresses(host)

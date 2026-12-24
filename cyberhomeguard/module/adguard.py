@@ -5,16 +5,16 @@ Rules per device ($client) would then never apply; such a setup is recognised fr
 set for all devices instead."""
 import base64
 import collections
-import ipaddress
 import json
 import re
-import socket
-import struct
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+
 from datetime import datetime
 
+from .. import net
 from ..i18n import ref
 from . import Module, secret
 
@@ -24,19 +24,6 @@ MARK = "! CyberHomeGuard: the following rule is managed automatically"
 OLD_MARK = "! Heimwaechter: folgende Regel wird automatisch verwaltet"
 FORWARDED_SHARE, FORWARDED_MIN = 0.8, 50  # share of the recent lookups that come from the router, and how many
 
-
-def gateways():
-    """Default gateways of this computer (IPv4): normally the FRITZ!Box."""
-    out = set()
-    try:
-        with open("/proc/net/route") as f:
-            for line in f.read().splitlines()[1:]:
-                p = line.split()
-                if len(p) > 2 and p[1] == "00000000" and p[2] != "00000000":
-                    out.add(socket.inet_ntoa(struct.pack("<I", int(p[2], 16))))
-    except (OSError, ValueError):
-        pass
-    return out
 
 
 def _ts(text):
@@ -51,6 +38,7 @@ class AdGuard(Module):
         self.url = cfg["url"].rstrip("/")
         self.auth = base64.b64encode(f"{cfg.get('user', '')}:{secret(cfg)}".encode()).decode()
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.lock = threading.Lock()  # blocks from the interface and the switch of the mode write the same rules
         self.recent = collections.deque(maxlen=500)  # clients of the latest lookups
         self.forwarded = bool(app.store.get("adguard_forwarded"))
 
@@ -60,13 +48,7 @@ class AdGuard(Module):
 
     def routers(self):
         """Addresses of the router: the default gateway and the FRITZ!Box from the configuration."""
-        out = gateways()
-        host = (self.app.cfg["module"].get("fritzbox") or {}).get("host", "").split(":")[0]
-        try:
-            out.add(str(ipaddress.ip_address(host)))
-        except ValueError:
-            pass
-        return out | set(self.cfg.get("router", []))
+        return net.router_ips(self.app.cfg) | set(self.cfg.get("router", []))
 
     def api(self, path, body=None):
         req = urllib.request.Request(f"{self.url}/control/{path}", json.dumps(body).encode() if body is not None else None,
@@ -110,16 +92,20 @@ class AdGuard(Module):
             self.stopping.wait(self.cfg.get("interval_s", 10))
 
     def block_domain(self, dev, domain, on):
+        with self.lock:
+            self._block(dev, domain, on)
+
+    def _block(self, dev, domain, on):
         saved = dict(self.app.store.get("adguard_rules", {}))
         old, key = list(saved.values()), f"{dev['id']}|{domain}"
         if on:
-            saved[key] = self._rule(dev["id"], domain)
+            saved[key] = self._rule(dev["id"], domain, self.forwarded)
         else:
             saved.pop(key, None)
         self._sync(saved, old)
 
-    def _rule(self, dev_id, domain):
-        if self.forwarded:
+    def _rule(self, dev_id, domain, forwarded):
+        if forwarded:
             return f"||{domain}^"  # AdGuard only sees the box: a rule per device would never apply
         d = self.app.store.one("SELECT ip4 FROM device WHERE id=?", dev_id) or {}
         ips = [d["ip4"]] if d.get("ip4") else []
@@ -150,11 +136,16 @@ class AdGuard(Module):
             return
         self.log.info("AdGuard %s", "only sees the router: blocks apply to all devices" if forwarded
                       else "sees the devices again: blocks apply per device")
+        with self.lock:
+            self._switch(forwarded)
+
+    def _switch(self, forwarded):
+        saved = self.app.store.get("adguard_rules", {})
+        if saved:  # rewrite the existing blocks so that they apply, before the new mode counts
+            self._sync({k: self._rule(int(k.split("|", 1)[0]), k.split("|", 1)[1], forwarded) for k in saved},
+                       saved.values())
         self.forwarded = forwarded
         self.app.store.set("adguard_forwarded", forwarded)
-        saved = self.app.store.get("adguard_rules", {})
-        if saved:  # rewrite the existing blocks so that they apply
-            self._sync({k: self._rule(int(k.split("|", 1)[0]), k.split("|", 1)[1]) for k in saved}, saved.values())
         self._status()
 
     def _status(self):
