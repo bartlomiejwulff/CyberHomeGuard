@@ -75,7 +75,10 @@ class Fritz(Quiet):
             return self.out(f'<root xmlns="urn:dslforum-org:device-1-0"><device><serviceList>{s}</serviceList></device></root>')
         if u.path == "/hosts.xml":
             return self.out("<List><Item><IPAddress>192.168.178.60</IPAddress><MACAddress>02:00:00:00:01:3C</MACAddress>"
-                            "<HostName>Samsung-TV</HostName></Item></List>")
+                            "<HostName>Samsung-TV</HostName><X_AVM-DE_WANAccess>granted</X_AVM-DE_WANAccess></Item>"
+                            "<Item><IPAddress>192.168.178.10</IPAddress><MACAddress>02:00:00:00:01:0A</MACAddress>"
+                            "<HostName>rustdeskserver</HostName><X_AVM-DE_WANAccess>denied</X_AVM-DE_WANAccess>"
+                            "</Item></List>")
         return self.out("", 404)
 
     def do_POST(self):

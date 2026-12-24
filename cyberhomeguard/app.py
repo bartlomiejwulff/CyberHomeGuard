@@ -32,6 +32,7 @@ class App:
         self.asn = None
         self.rules = Rules(self.store, self.policy, cfg["detection"]["trackers"])
         self.registry = Registry(self.store, self.nets, g["learn_days"], self.rules.new_device)
+        self.rules.cut_off = self.registry.cut_off
         self.engine = Engine(self.store, self.registry, self.nets, self.rules, self.threats)
         self.engine.store_dir = self.data_dir
         self.modules, self.stopping, self._dom = [], threading.Event(), (0, {})
