@@ -1301,6 +1301,7 @@ class FritzBox(unittest.TestCase):
         m, sent = app.modules[0], []
         app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
         m.running, m.active, m.check_wait = True, m.interface, 0
+        m.busy = lambda: False
 
         def download(engine):
             if arrived is None:
@@ -1351,6 +1352,41 @@ class FritzBox(unittest.TestCase):
         self.assertEqual(m.check, "lossy")
         self.assertIn("nur 60 %", de_ref(m.coverage_why))
         self.assertEqual([x for x, _ in sent], ["Hinweis: Mitschnitt nicht vollständig"])
+
+    def test_coverage_mail_at_most_once_a_week(self):
+        # Reported: about 10 mails in one day, the share wobbled around 60 % (55 % seen, test: 20 %)
+        app, m, sent = self.checked(2_000_000, until=98)
+        self.low_coverage(app, m)
+        self.assertEqual([x for x, _ in sent], ["Hinweis: Mitschnitt nicht vollständig"])
+        self.assertIn("höchstens einmal pro Woche", sent[0][1])
+        self.assertIn("„Mitgeschnittene Bytes pro Paket“ auf 512", sent[0][1])
+
+        def share(pct):
+            self.srv.wan["Received"] += 200_000_000
+            app.engine.stats["bytes"] += 2_000_000 * pct
+            m._check_coverage()
+        for pct in (65, 55, 70, 58, 80, 50, 62, 54):  # 80 % ends the low phase, 50 % starts a new one
+            share(pct)
+        self.assertEqual(len(sent), 1)  # not again within a week
+        self.assertTrue(m._low)
+        m._low, m._wan, m._sum = False, None, [0, 0, 0]  # restart of the service: only the database stays
+        m._check_coverage()
+        for pct in (50, 50):
+            share(pct)
+        self.assertEqual(len(sent), 1)  # also not after a restart
+        app.store.set("fb_mailed", {k: v - 8 * 86400 for k, v in app.store.get("fb_mailed").items()})  # a week later
+        m._low = False
+        for pct in (50, 50):
+            share(pct)
+        self.assertEqual(len(sent), 2)
+
+    def test_busy_computer_is_named_as_the_cause(self):
+        app, m, sent = self.checked(2_000_000, until=98)
+        m.busy = lambda: True
+        self.low_coverage(app, m)
+        self.assertTrue(m.check_busy)
+        self.assertIn("Dieser Rechner ist stark ausgelastet", sent[0][1])
+        self.assertNotIn("512", sent[0][1])
 
     def test_restart_of_the_box_triggers_a_check(self):
         app, m, sent = self.checked(9_900_000)

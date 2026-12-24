@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8
+- The mail "Capture not complete" came again each time the share of the traffic seen wobbled around 60 % (reported: about 10 a day). It now comes at most once a week for the same cause, also across restarts, and the share has to reach 75 % before it counts as fine again. The overview still shows the current state.
+- If the self check loses packets while this computer is very busy (load per core ≥ 0.9), the note names this computer as the cause instead of the FRITZ!Box. The snaplen tip now names the setting in the interface and is left out if it is already 512 or less.
+
 ## 0.9.7
 - Fixed: the test for AdGuard behind the FRITZ!Box sometimes failed; the mode was switched before the rules were rewritten. It is now switched only afterwards, and blocks from the interface wait for the switch.
 - Not only for 192.168.178.x: the setup assistant suggests the default gateway of this computer as address of the FRITZ!Box (otherwise `fritz.box`), the own DNS module asks the configured FRITZ!Box when no upstream is set, and the router is also recognised when its address is configured as a name.
