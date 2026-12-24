@@ -35,6 +35,7 @@ def support(model, version):
 
 class FritzFilter(Module):
     title = "FRITZ!Box DNS filter"
+    per_device = False  # the box filters for all devices
 
     def __init__(self, name, cfg, app):
         super().__init__(name, cfg, app)

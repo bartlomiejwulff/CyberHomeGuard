@@ -101,6 +101,11 @@ class Registry:
         if mac not in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
             self.arp[ip] = mac
 
+    def cut_off(self, dev):
+        """Is the device's internet use blocked in the router? Then nothing it answers reaches the internet."""
+        h = self.hosts.get(dev["key"]) if dev.get("key") else None
+        return bool(h and h.get("offline"))
+
     def update_hosts(self, hosts, now=None):
         """hosts: list of dict(ip, mac, name) from an inventory module."""
         with self.lock:

@@ -211,8 +211,11 @@ class Client:
     def hosts(self):
         path = self.call(HOSTS, "X_AVM-DE_GetHostListPath")["NewX_AVM-DE_HostListPath"]
         root = ET.fromstring(self.plain.open(self.soap_base + path, timeout=self.timeout).read())
+        # offline: internet use is blocked in the box (by hand, by an access profile or by us); its answers stay inside
         return [{"ip": i.findtext("IPAddress"), "mac": i.findtext("MACAddress"),
-                 "name": i.findtext("X_AVM-DE_FriendlyName") or i.findtext("HostName")} for i in root.iter("Item")]
+                 "name": i.findtext("X_AVM-DE_FriendlyName") or i.findtext("HostName"),
+                 "offline": i.findtext("X_AVM-DE_WANAccess") == "denied" or i.findtext("X_AVM-DE_Disallow") == "1"}
+                for i in root.iter("Item")]
 
     def uptime(self):
         """Seconds since the box was started."""

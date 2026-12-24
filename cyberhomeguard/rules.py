@@ -68,6 +68,7 @@ class Rules:
         self.store, self.policy = store, policy
         self.trackers = TRACKERS | {t.lower() for t in trackers}
         self.sent = {}  # (device, target, day) -> bytes at the last alert about uploads to a new target
+        self.cut_off = lambda dev: False  # device without internet in the router (set by the app)
 
     def settings(self):
         rules = self.store.get("rules", {})
@@ -107,6 +108,8 @@ class Rules:
                 continue
             if way.startswith("in-"):
                 continue  # refused or unanswered access from outside: background noise of the internet
+            if way == "in" and self.cut_off(d):
+                continue  # the device answered, but the router keeps its answers inside (UDP gives no sign of it)
             if way == "in":
                 # Access from outside is collected per port, otherwise every new scanner IP gives its own alert
                 self._alert("suspicious_ip", d, f"Port {port}", msg("alert.listed_inbound", port=port, ip=indicator,
@@ -137,8 +140,8 @@ class Rules:
         rules, _ = self.settings()
         for dev_id, port, ev in found:
             d = self.store.one("SELECT * FROM device WHERE id=?", dev_id)
-            if d and not self.store.one("SELECT 1 FROM alert WHERE rule='reachable' AND device_id=? AND domain=?",
-                                        dev_id, f"Port {port}"):
+            if d and not self.cut_off(d) and not self.store.one(
+                    "SELECT 1 FROM alert WHERE rule='reachable' AND device_id=? AND domain=?", dev_id, f"Port {port}"):
                 self._alert("reachable", d, f"Port {port}", msg("alert.reachable", port=port, remote=ev["remote"]),
                             now, rules, ev)
 
@@ -308,7 +311,9 @@ class Rules:
             key = {53: "alert.dns_bypass_plain", 853: "alert.dns_bypass_dot"}.get(e.port, "alert.dns_bypass_doh")
             self._alert("dns_bypass", d, e.host, msg(key, host=e.host), now, rules, ev)
             raised = True
-        if watched and matches(e.host, self.trackers):
+        if watched and e.remote and matches(e.host, self.trackers):
+            # only a real connection: a lookup alone is no contact, and a filter may have answered it emptily
+            # (AdGuard does so for HTTPS/SVCB lookups, type 65); if it was answered, the connection follows
             self._alert("tracker", d, e.host, msg("alert.tracker", host=e.host), now, rules, ev)
             raised = True
 

@@ -191,7 +191,7 @@ lists (about 7 MB, `asn = false` turns it off).
 | webhook | alerts as JSON, e.g. for Home Assistant | optional |
 | fritzfilter | block domains via the DNS filter of the FRITZ!Box (FRITZ!OS 8.50+), for all devices | optional |
 
-Blocking single domains needs `dns`, `adguard` or `fritzfilter`. With `fritzfilter`, CyberHomeGuard offers a small list of the domains it blocks at its own address; the FRITZ!Box fetches it as one of its DNS filter lists. System > FRITZ!Box DNS filter checks whether your box has the filter and shows how to set it up once. Own modules: derive from `cyberhomeguard.module.Module` and add
+Blocking single domains needs `dns`, `adguard` or `fritzfilter`. If AdGuard Home is the upstream of the FRITZ!Box (devices ask the box), AdGuard only sees the box; CyberHomeGuard recognises that and blocks for all devices instead of one. With `fritzfilter`, CyberHomeGuard offers a small list of the domains it blocks at its own address; the FRITZ!Box fetches it as one of its DNS filter lists. System > FRITZ!Box DNS filter checks whether your box has the filter and shows how to set it up once. Own modules: derive from `cyberhomeguard.module.Module` and add
 them with `[module.name]` and `class = "package.file:Class"`.
 
 ## What it cannot do
