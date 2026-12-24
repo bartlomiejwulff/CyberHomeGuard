@@ -25,6 +25,7 @@ CHECK_HOST, CHECK_BYTES = "speed.cloudflare.com", 10_000_000  # self check of th
 CHECK_AFTER_START, CHECK_AFTER_RESTART, CHECK_EVERY = 120, 300, 6 * 3600
 COVERAGE_LOW, COVERAGE_OK = 60, 75  # below 60 % counts as incomplete, and only from 75 % on as fine again
 MAIL_AGAIN = 7 * 86400  # the same note about the capture at most once a week
+CONFIRM_AFTER = 600  # a self check that loses packets is repeated after 10 minutes before anyone is told
 BUSY = 0.9  # load per processor core from which on this computer itself is the bottleneck
 CHECK_RATE = 3_000_000  # bytes per second: slow enough for the capture of small boxes, the test takes about 4 s
 ACCEL_BELOW, COMPLETE_FROM = 20, 85  # percent of the test download that shows up in the capture
@@ -256,7 +257,7 @@ class FritzBox(Module):
         self.coverage, self.coverage_why, self._wan, self._sum, self._low = None, "", None, [0, 0, 0], False
         # Self check: None = not done, "on" = packet acceleration on, "lossy" = the box loses packets, "ok" = complete
         self.check, self.check_pct, self._check_due, self._checked, self._uptime = None, None, None, 0, None
-        self.check_busy = False
+        self.check_busy, self._confirm = False, False
         self.check_wait = 10  # seconds the capture may arrive late
 
     def start(self):
@@ -317,10 +318,13 @@ class FritzBox(Module):
                 self._run_check()
             if self.check == "lossy":
                 self.coverage_why = self._lossy()
-            if self.check in (None, "lossy"):  # "on" was reported by the check, "ok" means nothing to do
-                self._tell("coverage:" + (self.coverage_why or {}).get("k", ""), ref("fb.coverage_subject"),
-                           ref("fb.coverage_text", n=self.coverage, why=self.coverage_why))
+            if self.check in (None, "lossy") and not self._confirm:  # "on" was reported by the check, "ok" means
+                self._mail_coverage()                                    # nothing to do; a repeat is still due
         self._low = low
+
+    def _mail_coverage(self):
+        self._tell("coverage:" + (self.coverage_why or {}).get("k", ""), ref("fb.coverage_subject"),
+                   ref("fb.coverage_text", n=self.coverage, why=self.coverage_why))
 
     def _lossy(self):
         if self.check_busy:
@@ -340,12 +344,12 @@ class FritzBox(Module):
         self.app.message(subject, text)
 
     @staticmethod
-    def busy():
-        """Is this computer itself so busy that it cannot read the capture fast enough?"""
+    def load():
+        """Load of this computer per processor core (1.0 = fully busy), None if unknown."""
         try:
-            return os.getloadavg()[0] / (os.cpu_count() or 1) >= BUSY
+            return os.getloadavg()[0] / (os.cpu_count() or 1)
         except OSError:
-            return False
+            return None
 
     def _restart_check(self):
         """A restart of the box turns packet acceleration on again: check a few minutes later."""
@@ -365,10 +369,21 @@ class FritzBox(Module):
         self._check_due, self._checked = None, time.time()
         verdict, pct = self.self_check()
         if verdict is None:
+            self._confirm = False
             return
+        if verdict == "lossy" and not self._confirm:
+            # Once is no proof: a short peak (much traffic, a busy computer) also loses packets. Ask again later.
+            self.log.info("self check lost packets, repeating it in %d minutes before telling anyone",
+                          CONFIRM_AFTER // 60)
+            self._confirm, self._check_due = True, time.time() + CONFIRM_AFTER
+            return
+        confirmed, self._confirm = self._confirm, False
         before, self.check, self.check_pct = self.check, verdict, pct
         if verdict == "on" and before != "on":
             self.app.message(ref("fb.accel_subject"), ref("fb.accel_on"))
+        if confirmed and verdict == "lossy" and self._low:
+            self.coverage_why = self._lossy()
+            self._mail_coverage()
         self._state(self.capture_state)
 
     def self_check(self):
@@ -398,9 +413,11 @@ class FritzBox(Module):
             verdict = "on"  # start seen, then nothing more: the rest went past the capture
         else:
             verdict = "lossy"
-        self.check_busy = verdict == "lossy" and self.busy()
+        load = self.load()
+        self.check_busy = verdict == "lossy" and load is not None and load >= BUSY
         self.log.info("self check: %d %% of a test download arrived in the capture, the last part at %d %% of its "
-                      "duration (%s)", pct, until, verdict or "no verdict")
+                      "duration, load %s per core (%s)", pct, until, "?" if load is None else f"{load:.1f}",
+                      verdict or "no verdict")
         return verdict, pct
 
     @staticmethod
