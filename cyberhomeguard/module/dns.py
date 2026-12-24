@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.request
 
+from .. import net
 from ..names import matches
 from ..packets import parse_dns
 from ..registry import ip_str
@@ -47,10 +48,15 @@ class DnsServer(Module):
 
     def __init__(self, name, cfg, app):
         super().__init__(name, cfg, app)
-        self.upstream = [(u.rsplit("#", 1) + ["53"])[:2] for u in cfg.get("upstream", ["192.168.178.1"])]
+        self.upstream = [(u.rsplit("#", 1) + ["53"])[:2] for u in cfg.get("upstream") or self._router()]
         self.listen, self.port = cfg.get("listen", ["0.0.0.0"]), cfg.get("port", 53)
         self.lists, self.servers = set(), []
         self.slots = threading.BoundedSemaphore(200)
+
+    def _router(self):
+        """Without an upstream of its own: ask the FRITZ!Box, as the devices did before."""
+        host = ((self.app.cfg.get("module") or {}).get("fritzbox") or {}).get("host")
+        return [host.split(":")[0] if host and host.count(":") == 1 else host or net.default_router()]
 
     def run(self):
         self._load()

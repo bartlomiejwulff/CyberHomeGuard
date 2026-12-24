@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7
+- Fixed: the test for AdGuard behind the FRITZ!Box sometimes failed; the mode was switched before the rules were rewritten. It is now switched only afterwards, and blocks from the interface wait for the switch.
+- Not only for 192.168.178.x: the setup assistant suggests the default gateway of this computer as address of the FRITZ!Box (otherwise `fritz.box`), the own DNS module asks the configured FRITZ!Box when no upstream is set, and the router is also recognised when its address is configured as a name.
+
 ## 0.9.6
 - AdGuard Home as upstream of the FRITZ!Box: AdGuard then only sees the box as client, and blocks per device (`$client=…`) never applied. CyberHomeGuard now recognises this from the query log (80 % of the recent lookups from the router) and sets blocks for all devices instead, so that they apply; existing blocks are rewritten. The module status and block proposals say "for all devices". Lookups that the box makes for the house are no longer counted for the box; the capture sees which device asked.
 

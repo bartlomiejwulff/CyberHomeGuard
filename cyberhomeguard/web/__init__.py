@@ -17,7 +17,7 @@ import urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .. import __version__, config, i18n, ipinfo, playbook
+from .. import __version__, config, i18n, ipinfo, net, playbook
 from ..names import CATEGORIES, base_domain
 from ..policy import UI, PolicyError
 from ..rules import DEFAULTS, LEVELS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR, shown
@@ -581,6 +581,8 @@ class Api:
                 if path.endswith(".enabled"):
                     section = config.get_path(cfg, path.rsplit(".", 1)[0])
                     v = section is not None and section.get("enabled", True)
+                elif v is None and path == "module.fritzbox.host":
+                    v = net.default_router()  # whatever the home network: 192.168.178.1 is only the factory setting
                 elif v is None:
                     v = config.FIELD_DEFAULTS.get(path, False if kind == "bool" else "")
                 item = {"path": path, "type": kind}

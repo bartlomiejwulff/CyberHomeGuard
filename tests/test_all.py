@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -1612,6 +1613,22 @@ class Others(unittest.TestCase):
         self.assertEqual(srv.rules, ["||meins.de^"])
         m.stop()
 
+    def test_router_of_any_home_network(self):
+        # Not every home uses 192.168.178.x: the suggestion is the gateway, names are resolved, host:port is understood.
+        from cyberhomeguard import net
+        route = ("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+                 "eth0\t00000000\t0102A8C0\t0003\t0\t0\t100\t00000000\n"
+                 "eth0\t0002A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\n")
+        with mock.patch("builtins.open", mock.mock_open(read_data=route)):
+            self.assertEqual(net.gateways(), ["192.168.2.1"])
+            self.assertEqual(net.default_router(), "192.168.2.1")
+        with mock.patch("builtins.open", side_effect=OSError):
+            self.assertEqual(net.default_router(), "fritz.box")
+            self.assertEqual(net.router_ips({"module": {"fritzbox": {"host": "localhost:49000"}}}), {"127.0.0.1"} |
+                             net.addresses("localhost"))
+            self.assertEqual(net.router_ips({"module": {"fritzbox": {"host": "[fd00::1]"}}}), {"fd00::1"})
+            self.assertEqual(net.addresses("does-not-exist.invalid"), set())
+
     def test_adguard_behind_the_fritzbox(self):
         # Reported: AdGuard is the upstream of the FRITZ!Box, devices ask the box. AdGuard's log only shows the box
         # (192.168.178.1), so rules per device ($client) would never apply.
@@ -1633,7 +1650,7 @@ class Others(unittest.TestCase):
         tv = app.policy.block(devs["Samsung-TV"], "rtb-config.samsungads.com", None, "ui")
         self.assertEqual(srv.rules[-1], "||rtb-config.samsungads.com^$client='192.168.178.60'")  # not known yet
         srv.log = log  # now the log shows: everything comes from the box
-        wait(lambda: m.forwarded)
+        wait(lambda: m.forwarded)  # set only once the rules are rewritten
         self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # rewritten so it applies
         self.assertIn("für alle Geräte", de_ref(m.status))
         n = app.engine.stats["dns"]
