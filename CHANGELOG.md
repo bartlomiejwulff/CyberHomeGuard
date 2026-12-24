@@ -3,6 +3,9 @@
 ## 0.9.5
 - Fix: a tracker domain blocked by AdGuard still gave "usage measurement" for the device. AdGuard answers blocked HTTPS lookups (type 65, sent by modern TVs next to A/AAAA) with an empty answer, which counted as a normal lookup. A tracker alert now needs a real connection; a lookup alone is no contact.
 
+## 0.9.4
+- Fix: a device whose internet use is blocked in the FRITZ!Box was still reported as accepting connections from listed addresses, here over UDP (RustDesk, port 21116). The device answers, but the box drops the answer without a trace; with UDP there is no reset to recognise. CyberHomeGuard now reads from the host list of the box which devices have no internet (`X_AVM-DE_WANAccess`) and does not count accesses to them as accepted, nor their ports as reachable.
+
 ## 0.9.3
 - Three clear levels: critical, warning, info ("notice" became "info"). Each comes with a coloured label and a plain sentence in the interface and in mails, so that information does not read like an attack.
 - One setting "Notify me from" (System > Alerts; default: warning) decides which alerts are mailed and counted. Everything below is still recorded and appears under Alerts > All; open decisions are always shown. The single rules moved into a folded "advanced" section.

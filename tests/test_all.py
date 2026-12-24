@@ -514,6 +514,26 @@ class Direction(unittest.TestCase):
         self.flush()
         self.assertEqual(sorted(r for r, _ in self.alerts()), ["reachable", "suspicious_ip"])
 
+    def test_device_without_internet_does_not_accept(self):
+        # Real capture: a scanner sends 9 bytes UDP to RustDesk (21116), the server answers 4 bytes 0.07 ms later.
+        # Its internet use is blocked in the FRITZ!Box, which drops the answer without a trace (no RST as with TCP).
+        self.app.registry.update_hosts([{"ip": "192.168.178.10", "mac": "02:00:00:00:01:0a", "name": "DiskStation",
+                                         "offline": True}])
+        for i in range(3):
+            self.pkt(False, 21116, "45.148.10.122", 29893 + i, data=b"x" * 9, proto="udp")
+            self.pkt(True, 21116, "45.148.10.122", 29893 + i, data=b"y" * 4, proto="udp")
+            self.pkt(False, 21117, "77.90.185.243", 40000 + i, 0x02)  # TCP too, if a box ever answers it
+            self.pkt(True, 21117, "77.90.185.243", 40000 + i, 0x12)
+            self.flush()
+        self.assertEqual(self.alerts(), [])
+        # Internet back on: now its answers go out, so the access counts
+        self.app.registry.update_hosts([{"ip": "192.168.178.10", "mac": "02:00:00:00:01:0a", "name": "DiskStation",
+                                         "offline": False}])
+        self.pkt(False, 21116, "45.148.10.122", 30000, data=b"x" * 9, proto="udp")
+        self.pkt(True, 21116, "45.148.10.122", 30000, data=b"y" * 4, proto="udp")
+        self.flush()
+        self.assertEqual([r for r, _ in self.alerts()], ["suspicious_ip"])
+
     def test_ttl(self):
         from cyberhomeguard import packets
         p = sim.tcp(sim.ROUTER, self.NAS, "45.148.10.122", 1, "192.168.178.10", 2, b"", 4, ttl=63)
@@ -1127,6 +1147,8 @@ class FritzBox(unittest.TestCase):
         self.assertEqual(app.store.one("SELECT host FROM target WHERE up>0")["host"], "www.netflix.com")
         dev = app.store.one("SELECT * FROM device")
         self.assertEqual((dev["hostname"], dev["category"]), ("Samsung-TV", "tv"))
+        # the host list says which devices have no internet in the box
+        self.assertEqual((app.registry.cut_off(dev), app.registry.cut_off({"key": "02:00:00:00:01:0a"})), (False, True))
         app.policy.set_mode("action")
         bid = app.policy.block(dev["id"], None, 10, "ui")
         self.assertEqual(self.srv.disallow, {"192.168.178.60": "1"})
@@ -1456,7 +1478,7 @@ class Setup(unittest.TestCase):
         self.app.cfg["module"]["fritzbox"] = {"tr064_port": port}
         ok = self.req("/api/fritzcheck", {"values": {"module.fritzbox.host": f"127.0.0.1:{port}",
                                                      "module.fritzbox.user": "u", "module.fritzbox.password": "geheim€ä"}})
-        self.assertEqual(ok, (200, {"model": "FRITZ!Box Test", "version": "8.50", "devices": 1}))
+        self.assertEqual(ok, (200, {"model": "FRITZ!Box Test", "version": "8.50", "devices": 2}))
         self.app.cfg["module"]["fritzbox"] = {"host": f"127.0.0.1:{port}", "tr064_port": port}
         code, err = self.req("/api/fritzcheck", {"values": {"module.fritzbox.user": "u",
                                                             "module.fritzbox.password": "falsch"}})
