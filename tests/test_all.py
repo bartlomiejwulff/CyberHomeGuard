@@ -352,9 +352,10 @@ class Threats(unittest.TestCase):
 
     def test_persistent_blocked_attempts_hint(self):
         self.app.store.x("UPDATE device SET category='tv'")
+        noon = time.mktime(time.localtime(T0)[:3] + (12, 0, 0, 0, 0, -1))  # counted per day: not across midnight
         for i in range(35):
-            self.app.engine.on_dns(T0 + i * 60, "192.168.178.60", "evil.example", [], blocked=True)
-            self.app.engine.flush(T0 + i * 60 + 1)
+            self.app.engine.on_dns(noon + i * 60, "192.168.178.60", "evil.example", [], blocked=True)
+            self.app.engine.flush(noon + i * 60 + 1)
         rows = self.alerts("threat_blocked")
         self.assertEqual(len(rows), 1)
         self.assertEqual(self.alerts("threat"), [])
@@ -1301,6 +1302,7 @@ class FritzBox(unittest.TestCase):
         m, sent = app.modules[0], []
         app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
         m.running, m.active, m.check_wait = True, m.interface, 0
+        m.load = lambda: 0.3
 
         def download(engine):
             if arrived is None:
@@ -1332,10 +1334,27 @@ class FritzBox(unittest.TestCase):
         self.assertEqual((m.check, m.coverage, sent), ("ok", 4, []))  # VPN, guest network: no mail
         self.assertIn("Mitschnitt geprüft", de_ref(m.status))
 
+    def repeat(self, m):
+        """The repeat of a self check that lost packets, ten minutes later."""
+        self.assertTrue(m._confirm)
+        self.assertAlmostEqual(m._check_due, time.time() + 600, delta=5)
+        m._check_due = time.time() - 1
+        m._run_check()
+
+    def test_lost_packets_once_are_no_reason_for_a_mail(self):
+        # Reported: 9 of 11 self checks complete, two lost packets (36 %, 20 %) at single moments
+        app, m, sent = self.checked(2_000_000, until=98)
+        self.low_coverage(app, m)
+        self.assertEqual((m.check, sent), (None, []))  # not yet: repeated in 10 minutes
+        m.download = self.checked(9_900_000)[1].download
+        self.repeat(m)
+        self.assertEqual((m.check, m._confirm, sent), ("ok", False, []))
+
     def test_lost_packets_are_no_packet_acceleration(self):
         # Reported from a 7530 with acceleration off: only part of a fast download arrived, but until its end
         app, m, sent = self.checked(1_500_000, until=98)
         self.low_coverage(app, m)
+        self.repeat(m)
         self.assertEqual((m.check, m.check_pct), ("lossy", 15))
         self.assertNotIn("FRITZ!Box: Paketbeschleunigung ist an", [s for s, _ in sent])
 
@@ -1348,9 +1367,50 @@ class FritzBox(unittest.TestCase):
     def test_self_check_lossy(self):
         app, m, sent = self.checked(6_000_000)
         self.low_coverage(app, m)
+        self.assertEqual(sent, [])
+        self.repeat(m)
         self.assertEqual(m.check, "lossy")
         self.assertIn("nur 60 %", de_ref(m.coverage_why))
         self.assertEqual([x for x, _ in sent], ["Hinweis: Mitschnitt nicht vollständig"])
+
+    def test_coverage_mail_at_most_once_a_week(self):
+        # Reported: about 10 mails in one day, the share wobbled around 60 % (55 % seen, test: 20 %)
+        app, m, sent = self.checked(2_000_000, until=98)
+        self.low_coverage(app, m)
+        self.repeat(m)
+        self.assertEqual([x for x, _ in sent], ["Hinweis: Mitschnitt nicht vollständig"])
+        self.assertIn("höchstens einmal pro Woche", sent[0][1])
+        self.assertIn("„Mitgeschnittene Bytes pro Paket“ auf 512", sent[0][1])
+
+        def share(pct):
+            self.srv.wan["Received"] += 200_000_000
+            app.engine.stats["bytes"] += 2_000_000 * pct
+            m._check_coverage()
+        for pct in (65, 55, 70, 58, 80, 50, 62, 54):  # 80 % ends the low phase, 50 % starts a new one
+            share(pct)
+        self.assertEqual(len(sent), 1)  # not again within a week
+        self.assertTrue(m._low)
+        m._low, m._wan, m._sum = False, None, [0, 0, 0]  # restart of the service: only the database stays
+        m._check_coverage()
+        for pct in (50, 50):
+            share(pct)
+        self.assertEqual(len(sent), 1)  # also not after a restart
+        app.store.set("fb_mailed", {k: v - 8 * 86400 for k, v in app.store.get("fb_mailed").items()})  # a week later
+        m._low = False
+        for pct in (50, 50):
+            share(pct)
+        self.assertEqual(len(sent), 2)
+
+    def test_busy_computer_is_named_as_the_cause(self):
+        app, m, sent = self.checked(2_000_000, until=98)
+        m.load = lambda: 1.8
+        with self.assertLogs("fritzbox", "INFO") as logs:
+            self.low_coverage(app, m)
+            self.repeat(m)
+        self.assertTrue(m.check_busy)
+        self.assertTrue(any("load 1.8 per core (lossy)" in x for x in logs.output))
+        self.assertIn("Dieser Rechner ist stark ausgelastet", sent[0][1])
+        self.assertNotIn("512", sent[0][1])
 
     def test_restart_of_the_box_triggers_a_check(self):
         app, m, sent = self.checked(9_900_000)
