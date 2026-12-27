@@ -142,7 +142,7 @@ class Api:
         cap = any(hasattr(m, "interface") or m.name == "interface" for m in self.app.modules)
         fault = next((m.capture_state for m in self.app.modules if isinstance(getattr(m, "capture_state", None), dict)
                       and m.capture_state["k"] == "fb.interrupted"), None)
-        return {"version": __version__, "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
+        return {"version": __version__, "update": self.app.updates.available(), "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
                 "dns": e.stats["dns"], "lag": round(e.lag, 1), "last_packet": e.last_packet, "capture": cap,
                 "fault": self.text(fault) if fault else "",
                 "coverage": next((m.coverage for m in self.app.modules if getattr(m, "coverage", None) is not None), None),
@@ -320,7 +320,30 @@ class Api:
         groups = {i: [] for i in ids}
         for r in rows:
             groups[r["incident"]].append(r)
-        return [self._summary(i, g) for i, g in groups.items() if g]
+        return self._together([self._summary(i, g) for i, g in groups.items() if g])
+
+    @staticmethod
+    def _together(out):
+        """The same finding on several devices (e.g. dns.google asked directly) is shown once, with its devices.
+        Each device keeps its own incident; critical ones and those waiting for a decision stay on their own."""
+        merged, first = [], {}
+        for v in out:
+            v["devices"], v["ids"] = [{"id": v["device_id"], "name": v["device"], "incident": v["id"]}], [v["id"]]
+            key = (v["rule"], tuple(v["targets"])) if (v["alert"] is not None and v["targets"] and not v["open"]
+                                                        and v["level"] != "critical") else None
+            f = first.get(key) if key else None
+            if f is None or v["device_id"] in [d["id"] for d in f["devices"]]:
+                if key and f is None:
+                    first[key] = v
+                merged.append(v)
+                continue
+            f["devices"] += v["devices"]
+            f["ids"] += v["ids"]
+            f["first"], f["last"] = min(f["first"], v["first"]), max(f["last"], v["last"])
+            f["count"] += v["count"]
+            f["alerts"] += v["alerts"]
+            f["new"] = f["new"] or v["new"]
+        return merged
 
     def _summary(self, vid, g):
         top = min(g, key=lambda a: (RANK.get(a["level"], 9), a["id"]))

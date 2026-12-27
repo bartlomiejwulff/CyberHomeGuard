@@ -178,3 +178,13 @@ details.cfg>summary{color:var(--ink)}
 .meaning-critical{border-color:var(--crit);background:color-mix(in srgb,var(--crit) 10%,transparent)}
 .meaning-warning{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
 ul.levels{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
+
+/* events on a phone: one block per event instead of five narrow columns */
+@media (max-width:560px){
+  table.ev thead{display:none}
+  table.ev tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;border-top:1px solid var(--line);padding:8px 0}
+  table.ev td{border:0;padding:0;white-space:normal}
+  table.ev td:nth-child(n+3){grid-column:2}
+  table.ev td[colspan]{grid-column:2}
+}
+.devs{margin:4px 0 0}

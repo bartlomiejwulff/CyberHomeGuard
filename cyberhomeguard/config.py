@@ -4,7 +4,7 @@ import tomllib
 
 DEFAULTS = {
     "general": {"data_dir": "/var/lib/cyberhomeguard", "learn_days": 14, "target_days": 90, "history_days": 365,
-                "report": "weekly", "language": "en"},
+                "report": "weekly", "language": "en", "update_check": True},
     "network": {"local_nets": []},
     "web": {"listen": "0.0.0.0", "port": 8090, "address": ""},
     "detection": {"trackers": []},
@@ -22,7 +22,7 @@ class ConfigError(Exception):
 # Types: text, int (min, max), bool, choice (options), secret (never sent to the browser; empty = unchanged).
 EDITABLE = [
     ("general", [("general.language", "choice", LANGUAGES), ("general.report", "choice", REPORTS),
-                 ("web.address", "text")]),
+                 ("web.address", "text"), ("general.update_check", "bool")]),
     ("fritzbox", [("module.fritzbox.host", "text"), ("module.fritzbox.user", "text"),
                   ("module.fritzbox.password", "secret"), ("module.fritzbox.interface", "text"),
                   ("module.fritzbox.snaplen", "int", (128, 65535)), ("module.fritzbox.self_check", "bool")]),

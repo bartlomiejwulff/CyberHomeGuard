@@ -7,7 +7,8 @@ Gemacht fürs Heimnetz hinter einer FRITZ!Box: läuft *neben* dem Router, nicht 
 läuft das Internet weiter.
 
 Reines Python ohne Zusatzpakete, keine Cloud, keine Telemetrie. Nach außen gehen nur der tägliche Abruf der
-Bedrohungslisten und ein kurzer Test-Download für die Selbstprüfung (siehe unten). Oberfläche auf Deutsch, Englisch und Polnisch.
+Bedrohungslisten, ein kurzer Test-Download für die Selbstprüfung (siehe unten) und ein täglicher Blick auf GitHub, ob es
+eine neue Version gibt (in den Einstellungen abschaltbar). Oberfläche auf Deutsch, Englisch und Polnisch.
 
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Übersicht">
@@ -74,7 +75,8 @@ mit Dateien arbeitet: `cyberhomeguard config` bearbeitet `/etc/cyberhomeguard/co
 Was in der Oberfläche eingestellt wurde, gilt vor der Datei. Auf der Kommandozeile macht `cyberhomeguard test-fritzbox`
 denselben Test wie der Assistent (vorher den Dienst stoppen); er überträgt etwa 175 MB von und zu speed.cloudflare.com.
 
-Zum Aktualisieren `install.sh` der neuen Version ausführen. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
+Zum Aktualisieren im CyberHomeGuard-Ordner `git pull && sudo ./install.sh` ausführen. Gibt es eine neue Version, sagen
+es die Oberfläche und eine Mail. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
 Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.
 
 **Von Heimwächter?** `install.sh` findet die alte Installation und übernimmt Konfiguration, Datenbank, Passwort und

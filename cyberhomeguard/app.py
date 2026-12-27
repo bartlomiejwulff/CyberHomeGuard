@@ -14,6 +14,7 @@ from .registry import LocalNets, Registry
 from .rules import RANK, RULES, Rules, alert_view
 from .store import Store, day_start, local_day
 from .threats import Threats
+from .updates import Updates
 
 log = logging.getLogger("cyberhomeguard")
 
@@ -36,6 +37,7 @@ class App:
         self.engine = Engine(self.store, self.registry, self.nets, self.rules, self.threats)
         self.engine.store_dir = self.data_dir
         self.modules, self.stopping, self._dom = [], threading.Event(), (0, {})
+        self.updates = Updates(self)
         for name, mc in cfg["module"].items():
             if mc.get("enabled", True):
                 self.modules.append(module.load(name, mc, self))
@@ -106,6 +108,7 @@ class App:
         self._every(21600, lambda: self._cleanup(g), "cleanup")
         self._every(300, self.maybe_report, "report")
         self._every(0, self.policy.work, "automatic")
+        self.updates.start()
 
     def _every(self, seconds, fn, name):
         def loop():
