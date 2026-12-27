@@ -7,8 +7,8 @@ i na życzenie blokuje. Stworzony dla sieci domowej za FRITZ!Box: działa *obok*
 CyberHomeGuard przestanie działać, internet działa dalej.
 
 Czysty Python bez dodatkowych pakietów, bez chmury, bez telemetrii. Jedyny ruch na zewnątrz to krótkie pobieranie testowe do
-samosprawdzenia (patrz niżej) i codzienne pobieranie
-list zagrożeń. Interfejs po polsku, niemiecku i angielsku.
+samosprawdzenia (patrz niżej), codzienne pobieranie
+list zagrożeń i codzienne sprawdzenie na GitHub, czy jest nowa wersja (można wyłączyć w ustawieniach). Interfejs po polsku, niemiecku i angielsku.
 
 <p align="center">
   <img src="docs/overview.png" width="270" alt="Przegląd">
@@ -77,7 +77,8 @@ pliki: `cyberhomeguard config` edytuje `/etc/cyberhomeguard/config.toml`, sprawd
 z interfejsu mają pierwszeństwo przed plikiem. W wierszu poleceń `cyberhomeguard test-fritzbox` wykonuje ten sam test
 co asystent (najpierw zatrzymaj usługę); przesyła około 175 MB do i z speed.cloudflare.com.
 
-Aby zaktualizować, uruchom `install.sh` z nowej wersji. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
+Aby zaktualizować, uruchom w folderze CyberHomeGuard `git pull && sudo ./install.sh`. O nowej wersji informuje
+interfejs i e-mail. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
 interfejs z wymyślonymi danymi (hasło: demo). Bez instalacji: `python3 -m cyberhomeguard demo`.
 
 **Przechodzisz z Heimwächter?** `install.sh` znajduje starą instalację i przejmuje konfigurację, bazę danych, hasło

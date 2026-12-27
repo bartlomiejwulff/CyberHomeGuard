@@ -32,7 +32,8 @@ TV = bytes([2, 0, 0, 0, 1, 60])
 
 def make(modules=None, **general):
     cfg = copy.deepcopy(config.DEFAULTS)
-    cfg["general"].update(data_dir=tempfile.mkdtemp(), report="off", language="de", **general)
+    cfg["general"].update(data_dir=tempfile.mkdtemp(), report="off", language="de", update_check=False)
+    cfg["general"].update(general)
     cfg["module"] = modules or {}
     cfg["web"].update(port=0, listen="127.0.0.1")
     return App(cfg, ":memory:")
@@ -1798,6 +1799,60 @@ class Levels(unittest.TestCase):
         self.app.threats.replace(parse("d", "Test", "domains", ["c2.demo-botnet.example"]))
         sim.World(self.app.engine).talk(T0 + 20, 60, "c2.demo-botnet.example", 0, 0)  # threat: critical
         self.app.engine.flush(T0 + 80)
+
+    def two_devices(self):
+        self.app.registry.update_hosts([{"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Samsung"},
+                                        {"ip": "192.168.178.61", "mac": "02:00:00:00:01:3d", "name": "iPhone"}])
+        w = sim.World(self.app.engine)
+        w.talk(T0, 60, "netflix.com", 0, 0)
+        w.talk(T0, 61, "apple.com", 0, 0)
+        self.app.engine.flush(T0 + 10)
+        return {d["hostname"]: d for d in self.app.store.q("SELECT * FROM device")}
+
+    def test_same_finding_on_several_devices_is_one_card(self):
+        # Reported: "DNS-Umgehung" for Samsung and for the iPhone, both dns.google, as two cards
+        from cyberhomeguard.i18n import msg
+        devs, now = self.two_devices(), time.time()
+        for name in ("Samsung", "iPhone"):
+            self.app.rules._alert("dns_bypass", devs[name], "dns.google", msg("alert.dns_bypass_plain", host="dns.google"),
+                                  now)
+            self.app.rules._alert("threat", devs[name], "c2.demo-botnet.example", msg("alert.threat", host="x"),
+                                  now + 3 * 3600)  # later: an incident of its own
+        cards = self.api.get_alerts({"filter": "all"})["incidents"]
+        bypass = [v for v in cards if v["rule"] == "dns_bypass"]
+        self.assertEqual(len(bypass), 1)
+        self.assertEqual(sorted(d["name"] for d in bypass[0]["devices"]), ["Samsung", "iPhone"])
+        self.assertEqual(len(bypass[0]["ids"]), 2)  # each device keeps its own incident
+        self.assertEqual(len([v for v in cards if v["rule"] == "threat"]), 2)  # critical: each device on its own
+        for vid in bypass[0]["ids"]:
+            self.api.post_incident({"id": vid, "action": "seen"})
+        self.assertFalse([v for v in self.api.get_alerts({})["incidents"] if v["rule"] == "dns_bypass"])
+
+    def test_new_version_is_reported_once(self):
+        from cyberhomeguard import __version__, updates
+        page = {"v": __version__}
+
+        class H(mocks.Quiet):
+            def do_GET(self):
+                self.out(f'"""CyberHomeGuard"""\n__version__ = "{page["v"]}"\n', ctype="text/plain")
+        srv = mocks.serve(H)
+        sent = []
+        self.app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
+        u = self.app.updates
+        u.url = f"http://127.0.0.1:{srv.server_address[1]}/cyberhomeguard/__init__.py"
+        self.assertIsNone(u.check())  # switched off
+        self.app.cfg["general"]["update_check"] = True
+        self.assertEqual((u.check(), u.available(), sent), (__version__, None, []))  # up to date
+        page["v"] = "9.9.9"
+        u.check()
+        u.check()
+        self.assertEqual(u.available(), "9.9.9")
+        self.assertEqual(self.api.get_status({})["update"], "9.9.9")
+        self.assertEqual([x for x, _ in sent], ["CyberHomeGuard 9.9.9 ist da"])  # once per version
+        self.assertIn("git pull && sudo ./install.sh", sent[0][1])
+        self.assertEqual(updates.number("0.9.10") > updates.number("0.9.9"), True)  # not compared as text
+        self.app.cfg["general"]["update_check"] = False
+        self.assertIsNone(u.available())
 
     def test_three_levels(self):
         from cyberhomeguard.rules import LEVELS, RULES

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.9
+- The same finding on several devices (e.g. DNS bypass to dns.google on the TV and the phone) is one card with the devices listed; each name opens the details for that device, "Seen" applies to all. Each device keeps its own incident; critical findings and those waiting for a decision stay on their own.
+- Events on a phone: one block per event instead of a table with five columns, so ports and addresses are no longer cut off.
+- New version notice: once a day CyberHomeGuard looks on GitHub for the current version number (nothing about the installation is sent). If there is a newer one, the overview and the system page show it with the update command, and one mail per version goes out. Can be turned off in the settings ("Check for new versions").
+
 ## 0.9.8
 - The mail "Capture not complete" came again each time the share of the traffic seen wobbled around 60 % (reported: about 10 a day). It now comes at most once a week for the same cause, also across restarts, and the share has to reach 75 % before it counts as fine again. The overview still shows the current state.
 - A self check that loses packets is repeated after 10 minutes; only if the repeat loses packets too is anyone told. A short peak (much traffic, a busy computer) no longer leads to a mail. The log line of the self check also shows the load of this computer per core.

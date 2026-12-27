@@ -233,17 +233,23 @@ const levelChip = lvl => h("span.chip.chip-" + lvl, {}, T(`level.${lvl}`));
 
 function incidentItem(v, withDevice = true) {
   const single = v.alert !== null, span = v.first < v.last - 90 ? T("ui.span", { a: when(v.first), b: when(v.last) }) : when(v.last);
-  const quick = single && v.state === "open";
+  const many = (v.devices || []).length > 1, quick = single && v.state === "open" && !many;
+  const seen = async () => {  // all devices of the card at once
+    for (const id of v.ids || [v.id]) { try { await api("incident", { id, action: "seen" }); } catch (e) { if (e.message !== "logged-out") toast(e.message); } }
+    await refresh(true);
+  };
   return h("li.alert", {},
-    h("div.head", {}, levelChip(v.level), h("span.lvl.lvl-" + v.level, {}, v.title),
-      withDevice && h("button.linkbtn.brk", { onclick: () => openDevice(v.device_id) }, v.device || T("ui.deleted_device")),
+    h("div.head", {}, levelChip(v.level), h("span.lvl.lvl-" + v.level, {}, v.title + (many ? " · " + T("ui.n_devices", { n: v.devices.length }) : "")),
+      withDevice && !many && h("button.linkbtn.brk", { onclick: () => openDevice(v.device_id) }, v.device || T("ui.deleted_device")),
       h("span.when.small.muted", {}, span + (v.count > v.alerts ? `, ${nf(v.count, 0)}×` : ""))),
     v.text ? h("p.brk", {}, v.text) : h("p.brk", {}, v.targets.map(label).join(", ") + (v.targets_total > v.targets.length ? T("ui.and_more", { n: v.targets_total - v.targets.length }) : "")),
-    single && v.note ? h("p.small.muted.brk", {}, v.note) : null,
+    single && v.note && !many ? h("p.small.muted.brk", {}, v.note) : null,
+    many && h("p.devs", {}, h("span.small.muted", {}, T("ui.details_for") + " "), v.devices.map((d, i) => [i ? ", " : "",
+      h("button.linkbtn.brk", { onclick: () => openIncident(d.incident) }, d.name || T("ui.deleted_device"))])),
     h("div.acts", {},
-      h("button.btn.main", { onclick: () => openIncident(v.id) }, T("ui.details")),
+      !many && h("button.btn.main", { onclick: () => openIncident(v.id) }, T("ui.details")),
       quick && h("button.btn.stop", { onclick: () => blockDialog(v.device_id, v.device, v.scope_domain ? v.domain : null, v.alert) }, T("ui.block_dots")),
-      v.new && h("button.btn", { onclick: () => act("incident", { id: v.id, action: "seen" }) }, T("ui.seen")),
+      v.new && h("button.btn", { onclick: seen }, T("ui.seen")),
       v.rating !== "open" && h("span.tag", {}, RATE()[v.rating])));
 }
 
@@ -376,6 +382,12 @@ async function startFritzTest() {
   refresh(true);
 }
 
+function updateNote(s) {
+  if (!s.update) return null;
+  return h("div.notice", {}, T("ui.update", { v: s.update, now: s.version }), " ", h("code", {}, "git pull && sudo ./install.sh"), " ",
+    h("a", { href: "https://github.com/bartlomiejwulff/CyberHomeGuard/blob/main/CHANGELOG.md", target: "_blank", rel: "noopener noreferrer" }, T("ui.whats_new")));
+}
+
 const views = {
   async overview() {
     if (S.status.setup === "running" && !S.setupShown) { S.setupShown = true; S.tab = "setup"; return views.setup(); }
@@ -383,6 +395,7 @@ const views = {
     const source = s.modules.some(m => m.name !== "mail" && m.name !== "webhook");
     const stale = s.capture && Date.now() / 1000 - s.last_packet > 120 && Date.now() / 1000 - s.since > 60;
     return [h("div.top", {}, h("h1", {}, T("ui.overview")), rangePicker()), modeBar(),
+      updateNote(s),
       !source && h("div.notice", {}, T("ui.no_source")),
       stale && h("div.notice", {}, s.last_packet ? T("ui.no_packets", { when: when(s.last_packet) }) + " " : T("ui.no_packets_yet") + " ",
         s.fault ? s.fault.replace(/[.?]?$/, m => (m || ".") + " ") : "",
@@ -518,7 +531,7 @@ const views = {
           return [alertItem(a, false), evs.length ? h("li.events", {}, h("details", { open: d.alerts.length === 1 ? true : null },
             h("summary", {}, (evs.length > 1 ? T("ui.events_n", { n: evs.length }) : T("ui.event")) + (a.count > evs.length ? T("ui.of_n", { n: nf(a.count, 0) }) : "")),
             a.details.list ? h("p.small", {}, T("ui.list"), a.details.list) : null,
-            h("div.scroll", {}, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, T("ui.time")), h("th", {}, T("ui.direction")), h("th", {}, T("ui.remote")), h("th", {}, "Port"), h("th.r.hide-s", {}, T("ui.volume")))),
+            h("div.scroll", {}, h("table.ev", {}, h("thead", {}, h("tr", {}, h("th", {}, T("ui.time")), h("th", {}, T("ui.direction")), h("th", {}, T("ui.remote")), h("th", {}, "Port"), h("th.r.hide-s", {}, T("ui.volume")))),
               h("tbody", {}, evs.slice().reverse().map(e => h("tr", {}, evLine(e)))))))) : null];
         })))),
 
@@ -650,6 +663,7 @@ const views = {
             h("span", {}, T("ui.report_blocked"), h("br"), h("span.small.muted", {}, T("ui.report_blocked_text"))))),
         d.exceptions.length ? h("section.card", {}, h("header", {}, h("h2", {}, T("ui.false_alarms"))), h("ul.rows", {}, d.exceptions.map(x =>
           h("li.bar", {}, h("span.brk", {}, x), h("button.linkbtn", { onclick: () => act("exception", { remove: x }, T("ui.reported_again")) }, T("ui.report_again")))))) : null,
+        updateNote(s),
         h("p.small.muted", {}, T("ui.version", { v: s.version, since: when(s.since), packets: nf(s.packets, 0), dns: nf(s.dns, 0) })),
         h("div.acts", {}, langPicker(), h("button.btn", { onclick: logout }, T("ui.logout"))))];
   },
