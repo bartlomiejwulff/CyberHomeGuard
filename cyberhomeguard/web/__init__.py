@@ -660,16 +660,39 @@ class Api:
 
     def post_fritzcheck(self, b):
         """Can CyberHomeGuard log in to the FRITZ!Box with these details? Quick, without a capture."""
-        from ..module import secret
-        from ..module.fritzbox import INFO, Client
+        from ..module.fritzbox import INFO, CertChanged, Client
         mc = self._section("module.fritzbox", b.get("values"))
-        c = Client(mc.get("host") or "fritz.box", mc.get("user", ""), secret(mc), mc.get("tr064_port", 49000))
+        c = Client.configured(mc, self.app.cfg)
         try:
             info = c.call(INFO, "GetInfo")
             devices = len(c.hosts())
+            if c.pins:
+                c.login()  # HTTPS of the web interface is another port and can be off on its own
+                c.logout()
+        except CertChanged as e:
+            raise ApiError("err.fritz_cert", 502) from e
         except Exception as e:
             raise ApiError("err.fritz_failed", 502, error=str(e)[:300]) from e
         return {"model": info.get("NewModelName", ""), "version": info.get("NewSoftwareVersion", ""), "devices": devices}
+
+    def _pins(self):
+        from ..module.fritztls import Pins
+        return Pins(self.app.cfg["general"]["data_dir"])
+
+    def get_fritzcert(self, q):
+        """Changed certificates of the FRITZ!Box that wait for a confirmation."""
+        return {"changed": self._pins().changed()}
+
+    def post_fritzcert(self, b):
+        """Trusts the new certificates shown to the user: {accept: {address: fingerprint}}."""
+        accept = b.get("accept")
+        if not isinstance(accept, dict) or not accept:
+            raise ApiError("err.invalid_value")
+        pins = self._pins()
+        if not all([pins.accept(where, fp) for where, fp in accept.items()]):
+            raise ApiError("err.fritz_cert_again", 409)
+        self.app.restart()  # carry on right away instead of after the next waiting time
+        return {"restart": True}
 
     def fritztest_state(self):
         job = getattr(self.app, "fritztest", None)

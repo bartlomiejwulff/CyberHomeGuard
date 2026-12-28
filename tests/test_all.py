@@ -14,10 +14,11 @@ from unittest import mock
 import urllib.error
 import urllib.request
 
-from cyberhomeguard import config, i18n, names, packets as P, payload, probe, quic, sim
+from cyberhomeguard import config, diagnose, i18n, names, net, packets as P, payload, probe, quic, sim
 from cyberhomeguard.app import App
 from cyberhomeguard.module import dns as dnsmod
-from cyberhomeguard.module.fritzbox import login_response
+from cyberhomeguard.module.fritzbox import Client, login_response
+from cyberhomeguard.module.fritztls import CertChanged, FritzError, Pins
 from cyberhomeguard.behaviour import rhythm
 from cyberhomeguard.module import lists as listsmod
 from cyberhomeguard.policy import UI as UI_WHO, PolicyError
@@ -1447,6 +1448,130 @@ class FritzBox(unittest.TestCase):
         self.assertIn("Weitere 75 % lassen sich keinem Gerät zuordnen", de_ref(m.coverage_why))
 
 
+class FritzBoxTls(unittest.TestCase):
+    """HTTPS to the box: the certificate counts from the first contact, another one stops everything."""
+    def setUp(self):
+        self.data, self.servers = tempfile.mkdtemp(), []
+        self.conf = {"general": {"data_dir": self.data}}
+
+    def tearDown(self):
+        for s in self.servers:
+            s.hold.set()
+            s.shutdown()
+            s.server_close()
+
+    def box(self, cert="box1.pem"):
+        w = []
+
+        class Rec:
+            def packet(self, ts, data, size, link):
+                w.append((time.time(), data))
+        sim.World(Rec()).talk(0, 60, "www.netflix.com", .0005, .0005)
+        s = mocks.serve(mocks.Fritz, cert, password="geheim€ä", disallow={}, hold=threading.Event(),
+                        stream=sim.pcap(w, modified=True), wan={"Received": 0, "Sent": 0})
+        self.servers.append(s)
+        return s
+
+    def cfg(self, srv, **kw):
+        port = srv.server_address[1]
+        return {"host": f"127.0.0.1:{port}", "tr064_port": port, "user": "u", "password": "geheim€ä", "interface": "2-0",
+                "https": True, **kw}
+
+    def swap(self, srv, cert):
+        """The same address suddenly shows another certificate."""
+        srv.context.load_cert_chain(os.path.join(os.path.dirname(__file__), cert))
+
+    def test_ports_and_scheme(self):
+        def urls(**mc):
+            c = Client.configured(mc, self.conf)
+            return c.web, c.soap_base
+        self.assertEqual(urls(host="192.168.178.1"), ("http://192.168.178.1", "http://192.168.178.1:49000"))
+        for mc in ({"host": "192.168.178.1", "https": True}, {"host": "https://192.168.178.1"},
+                   {"host": "http://192.168.178.1/", "https": True, "tr064_port": 49000}):
+            self.assertEqual(urls(**mc), ("https://192.168.178.1", "https://192.168.178.1:49443"), mc)
+        self.assertEqual(urls(host="fritz.box:8443", https=True), ("https://fritz.box:8443", "https://fritz.box:49443"))
+
+    def test_bare_host(self):
+        for given, want in (("fritz.box", "fritz.box"), ("https://192.168.178.1", "192.168.178.1"), ("a:81", "a"),
+                            ("http://a:81/x", "a"), ("[fd00::1]:80", "fd00::1"), ("fd00::1", "fd00::1"), (None, "")):
+            self.assertEqual(net.bare_host(given), want)
+
+    def test_capture_hosts_and_block(self):
+        app = make({"fritzbox": self.cfg(self.box())})
+        m = app.modules[0]
+        m.start()
+        wait(lambda: m.ready and app.engine.stats["packets"] >= 6)
+        m.block_device({"ip4": "192.168.178.60"}, True)
+        self.assertEqual(self.servers[0].disallow, {"192.168.178.60": "1"})
+        t0 = time.time()
+        m.stop()  # also ends a capture that is waiting for data
+        wait(lambda: not m.running)
+        self.assertLess(time.time() - t0, 6)
+
+    def test_other_certificate_is_refused_before_anything_is_sent(self):
+        srv = self.box()
+        Client.configured(self.cfg(srv), self.conf).login()
+        self.swap(srv, "box2.pem")
+        seen = []
+        
+        def listen(sock, *a):
+            try:
+                seen.append(sock.recv(1000))
+            except OSError:
+                pass  # hung up without a word
+        srv.RequestHandlerClass = listen
+        c = Client.configured(self.cfg(srv), self.conf)
+        for fn in (c.login, c.hosts, lambda: diagnose.attempt(c, "2-0")):
+            c.sid = None
+            try:
+                result = fn()
+            except CertChanged:
+                continue
+            self.assertIn("CertChanged", result[1])  # the diagnosis shows it as a line
+        time.sleep(.2)
+        self.assertEqual([x for x in seen if x], [])
+
+    def test_accept_only_what_was_shown(self):
+        pins = Pins(self.data)
+        pins.check("box", 443, "a")
+        pins.check("box", 443, "a")
+        with self.assertRaises(CertChanged):
+            pins.check("box", 443, "b")
+        self.assertEqual(pins.changed(), [{"where": "box:443", "old": "a", "new": "b"}])
+        self.assertFalse(pins.accept("box:443", "c"))
+        self.assertFalse(pins.accept("other:443", None))
+        self.assertTrue(pins.accept("box:443", "b"))
+        pins.check("box", 443, "b")
+        with self.assertRaises(CertChanged):
+            pins.check("box", 443, "a")
+        pins.check("box", 443, "b")  # the known one is back: nothing left to confirm
+        self.assertEqual(pins.changed(), [])
+        pins.check("box", 49443, "x")  # another port may have a certificate of its own ...
+        pins.check("box", 49443, "b")  # ... or the one already trusted for this box
+        with open(pins.path, "w") as f:
+            f.write("{")
+        with self.assertRaises(FritzError):  # broken file: do not start trusting anew
+            pins.check("box", 443, "z")
+
+    def test_change_is_reported_and_carries_on_after_confirmation(self):
+        srv = self.box()
+        app = make({"fritzbox": self.cfg(srv)})
+        Client.configured(self.cfg(srv), app.cfg).login()
+        self.swap(srv, "box2.pem")
+        sent, m = [], app.modules[0]
+        app.message = lambda s, t: sent.append(de_ref(s))
+        m.stopping.wait = lambda s=None: time.sleep(.05)
+        m.start()
+        wait(lambda: sent and "Zertifikat" in de_ref(m.capture_state))
+        self.assertIn("bestätigen", de_ref(m.status))
+        pins = Pins(app.cfg["general"]["data_dir"])
+        c = wait(pins.changed)[0]
+        self.assertTrue(pins.accept(c["where"], c["new"]))
+        wait(lambda: m.ready and app.engine.stats["packets"] >= 6)
+        m.stop()
+        self.assertEqual(sent, ["FRITZ!Box: Zertifikat geändert, Überwachung pausiert"])  # once, not with every attempt
+
+
 class Setup(unittest.TestCase):
     """First setup in the browser and settings from the web interface."""
     def setUp(self):
@@ -1520,6 +1645,30 @@ class Setup(unittest.TestCase):
         for bad in ({"module.mail.port": 0}, {"module.mail.port": "587"}, {"general.report": "hourly"},
                     {"module.fritzbox.host": "a\nb"}, {"general.data_dir": "/tmp"}, {}):
             self.assertEqual(self.req("/api/config", {"values": bad})[0], 400, bad)
+
+    def test_changed_certificate_is_confirmed_in_the_browser(self):
+        self.assertEqual(self.req("/api/fritzcert", {"accept": {"a:1": "x"}})[0], 401)
+        self.set_up()
+        srv = mocks.serve(mocks.Fritz, "box1.pem", password="geheim€ä", disallow={}, hold=threading.Event(), stream=b"")
+        port = srv.server_address[1]
+        self.app.cfg["module"]["fritzbox"] = {"tr064_port": port}
+        values = {"module.fritzbox.host": f"127.0.0.1:{port}", "module.fritzbox.user": "u",
+                  "module.fritzbox.password": "geheim€ä", "module.fritzbox.https": True}
+        self.assertEqual(self.req("/api/fritzcheck", {"values": values})[0], 200)
+        self.assertEqual(self.req("/api/fritzcert")[1], {"changed": []})
+        srv.context.load_cert_chain(os.path.join(os.path.dirname(__file__), "box2.pem"))
+        code, answer = self.req("/api/fritzcheck", {"values": values})
+        self.assertEqual((code, "Zertifikat" in answer["error"]), (502, True))
+        c = self.req("/api/fritzcert")[1]["changed"][0]
+        self.assertNotEqual(c["old"], c["new"])
+        for bad, status in (({}, 400), ({c["where"]: c["old"]}, 409), ({"x:1": None}, 409)):
+            self.assertEqual(self.req("/api/fritzcert", {"accept": bad})[0], status)
+        self.assertEqual(self.restarts, [])
+        self.assertEqual(self.req("/api/fritzcert", {"accept": {c["where"]: c["new"]}})[0], 200)
+        self.assertEqual(self.restarts, [1])
+        self.assertEqual(self.req("/api/fritzcheck", {"values": values})[0], 200)
+        srv.shutdown()
+        srv.server_close()
 
     def test_fallback_interface_can_be_set_and_emptied(self):
         from cyberhomeguard.module.fritzbox import FritzBox as Module

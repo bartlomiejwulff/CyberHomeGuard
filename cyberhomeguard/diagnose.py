@@ -7,7 +7,6 @@ import time
 import urllib.parse
 
 from . import __version__
-from .module import secret
 from .module.fritzbox import INFO, Client
 from .packets import PcapError, PcapReader
 
@@ -39,8 +38,7 @@ def attempt(c, iface, seconds=8, during=None, **params):
     """A capture at the lowest level: returns one line with everything the box does."""
     q = {"sid": c.sid, "capture": "Start", "snaplen": 1600, "filter": "", "ifaceorminor": iface, **params}
     q = {k: v for k, v in q.items() if v is not None}
-    u = urllib.parse.urlsplit(c.web)
-    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=40)
+    conn = c.connection(40)
     t0 = time.monotonic()
     since = lambda: time.monotonic() - t0
     n = size = 0
@@ -81,7 +79,7 @@ def attempt(c, iface, seconds=8, during=None, **params):
 
 def run(cfg, out=print, short=8, long=90, pause=5):
     mc = cfg["module"].get("fritzbox") or {}
-    new = lambda: Client(mc.get("host", "fritz.box"), mc.get("user", ""), secret(mc), mc.get("tr064_port", 49000))
+    new = lambda: Client.configured(mc, cfg)
     c = new()
     out(f"CyberHomeGuard {__version__}")
     rest = others()

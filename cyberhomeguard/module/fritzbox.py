@@ -15,7 +15,9 @@ import xml.etree.ElementTree as ET
 
 from ..packets import PcapError, PcapReader
 from ..i18n import ref
+from ..net import bare_host
 from . import Module, secret
+from .fritztls import CertChanged, Connection, FritzError, Handler, Pins
 
 HOSTS = "urn:dslforum-org:service:Hosts:1"
 FILTER = "urn:dslforum-org:service:X_AVM-DE_HostFilter:1"
@@ -31,6 +33,7 @@ CHECK_RATE = 3_000_000  # bytes per second: slow enough for the capture of small
 ACCEL_BELOW, COMPLETE_FROM = 20, 85  # percent of the test download that shows up in the capture
 
 
+SOAP, SOAP_TLS = 49000, 49443  # ports for TR-064
 FALLBACK = "3-0"  # shows smaller volumes in tests, but the same devices and targets
 STALL = 45  # this long the capture may be silent before reconnecting
 
@@ -43,10 +46,6 @@ def _text(why):
 
 class Feedback(Exception):
     """The capture on the LAN interface is capturing its own stream."""
-
-
-class FritzError(Exception):
-    pass
 
 
 class Busy(FritzError):
@@ -76,16 +75,37 @@ class Digest(urllib.request.HTTPDigestAuthHandler):
 
 
 class Client:
-    def __init__(self, host, user, password, port=49000, timeout=15):
-        self.host, self.user, self.password, self.port, self.timeout = host, user, password, port, timeout
-        self.web = host if host.startswith("http") else "http://" + host
-        self.soap_base = f"http://{urllib.parse.urlsplit(self.web).hostname}:{port}"
+    """pins: talk HTTPS and accept only the certificates remembered there; None = HTTP."""
+
+    def __init__(self, host, user, password, port=None, timeout=15, pins=None):
+        self.host, self.user, self.password, self.timeout, self.pins = host, user, password, timeout, pins
+        scheme = "https" if pins else "http"
+        self.port = SOAP_TLS if pins and port in (None, SOAP) else port or SOAP
+        self.web = f"{scheme}://{re.sub('^https?://', '', host).rstrip('/')}"
+        name = urllib.parse.urlsplit(self.web).hostname or ""
+        self.soap_base = f"{scheme}://{f'[{name}]' if ':' in name else name}:{self.port}"
         self.sid, self._urls, self._lock = None, None, threading.Lock()
         pm = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         pm.add_password(None, self.soap_base, user, password)
         # never via a system proxy: the box is in the local network
-        self.plain = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        self.digest = urllib.request.build_opener(urllib.request.ProxyHandler({}), Digest(pm))
+        direct = [urllib.request.ProxyHandler({})] + ([Handler(pins)] if pins else [])
+        self.plain = urllib.request.build_opener(*direct)
+        self.digest = urllib.request.build_opener(*direct, Digest(pm))
+
+    @classmethod
+    def configured(cls, mc, cfg):
+        """mc: the section [module.fritzbox] of cfg, possibly with unsaved values.
+        An address with https:// counts like the setting."""
+        host = mc.get("host") or "fritz.box"
+        tls = mc.get("https", False) or host.startswith("https://")
+        return cls(host, mc.get("user", ""), secret(mc), mc.get("tr064_port"),
+                   pins=Pins(cfg["general"]["data_dir"]) if tls else None)
+
+    def connection(self, timeout):
+        """A bare connection to the web interface of the box, for the diagnosis."""
+        netloc = urllib.parse.urlsplit(self.web).netloc
+        return (Connection(netloc, self.pins, timeout=timeout) if self.pins
+                else http.client.HTTPConnection(netloc, timeout=timeout))
 
     def login(self):
         url = self.web + "/login_sid.lua?version=2"
@@ -247,8 +267,7 @@ class FritzBox(Module):
 
     def __init__(self, name, cfg, app):
         super().__init__(name, cfg, app)
-        self.client = Client(cfg.get("host", "fritz.box"), cfg.get("user", ""), secret(cfg),
-                             cfg.get("tr064_port", 49000))
+        self.client = Client.configured(cfg, app.cfg)
         self.interface = cfg.get("interface", "1-lan")
         self.fallback = cfg.get("fallback_interface", FALLBACK)  # "" = never fall back
         self.stream, self.capture_state, self.hosts_state = None, ref("fb.capture_off"), ref("fb.hosts_unread")
@@ -267,7 +286,13 @@ class FritzBox(Module):
 
     def run(self):  # inventory
         while not self.stopping.is_set():
-            hosts = self.client.hosts()
+            try:
+                hosts = self.client.hosts()
+            except CertChanged:  # needs the user: monitoring stands still until the new certificate is confirmed
+                self.ready, self.status = False, ref("fb.why.cert")
+                self._tell("cert", ref("fb.cert_subject"), ref("fb.cert_text"))
+                self.stopping.wait(30)
+                continue
             self.app.registry.update_hosts(hosts)
             self.ready, self.hosts_state = True, ref("fb.hosts", n=len(hosts))
             self._state(self.capture_state)
@@ -525,6 +550,8 @@ class FritzBox(Module):
             why = ref("fb.why.busy", iface=interface)
         except Feedback:
             why = ref("fb.why.feedback", iface=interface)
+        except CertChanged:
+            why = ref("fb.why.cert")
         except Exception as e:
             why = ref("fb.why.error", error=str(e))
         finally:
@@ -584,10 +611,7 @@ class FritzBox(Module):
 
     def _box_ip(self):
         try:
-            host = self.client.host
-            if host.count(":") == 1:  # host:port
-                host = host.split(":")[0]
-            return socket.inet_aton(socket.gethostbyname(host))
+            return socket.inet_aton(socket.gethostbyname(bare_host(self.client.host)))
         except OSError:
             return b"\0\0\0\0"  # unknown: then no feedback detection rather than a false one
 
