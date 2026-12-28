@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.12
+- FRITZ!Box DNS filter: the list for the box can now contain the complete HaGeZi Pro (ads, tracking; about 240,000 domains, 5 MB), loaded once a day. Blocks from CyberHomeGuard come on top; duplicates and your exceptions are left out. The box still needs only one address.
+- Second option: listed threats that a device contacted go into the list without asking. Marking the alert as a false alarm or rejecting the proposal takes the domain out again; protected devices do not count.
+- Both are off by default, work only in action mode and are set under System > Settings > FRITZ!Box DNS filter. The card shows the number of domains and the size, because the internal memory of the box is the limit: during an update it needs about twice the size of the list.
+
 ## 0.9.11
 - Optional: HTTPS to the FRITZ!Box for login, TR-064 (port 49443) and capture (System > Settings > FRITZ!Box, or `https = true` in `config.toml`). Off by default. The certificate of the box is self-signed, so CyberHomeGuard remembers it at the first contact and stops with a mail and a note when it changes, until the new one is confirmed in the settings. There is no silent fallback to HTTP. Encryption costs the box computing power; `test-fritzbox` shows whether it keeps up.
 - Fixed: with an address like `http://192.168.178.1` for the FRITZ!Box, the capture on the LAN interface no longer noticed when it was capturing itself, and the box was not recognised as router.

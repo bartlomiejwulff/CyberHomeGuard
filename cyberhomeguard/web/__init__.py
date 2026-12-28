@@ -804,7 +804,7 @@ class Handler(BaseHTTPRequestHandler):
             if not ff or not hmac.compare_digest(m[1].encode(), (ff.token or "").encode()):
                 return self.error(404, "err.not_found")
             ff.fetched(self.client_address[0])
-            return self.reply(200, ff.text().encode(), "text/plain")
+            return self.reply(200, ff.build()[0], "text/plain")
         m = re.fullmatch(r"/api/([a-z]+)", path)
         if not m:
             return self.error(404, "err.not_found")
