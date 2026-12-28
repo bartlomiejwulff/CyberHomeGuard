@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.10
+- The fallback interface of the capture can be set in the web interface (System > Settings > FRITZ!Box); empty turns the fallback off, e.g. when the box is reached through a VPN. So far this was only possible with `fallback_interface` in `config.toml`.
+- Fix: changing a rule, threshold or category on the system page rebuilt the whole page; the list of rules folded up and the page jumped. The page now stays as it is.
+
 ## 0.9.9
 - The same finding on several devices (e.g. DNS bypass to dns.google on the TV and the phone) is one card with the devices listed; each name opens the details for that device, "Seen" applies to all. Each device keeps its own incident; critical findings and those waiting for a decision stay on their own.
 - Events on a phone: one block per event instead of a table with five columns, so ports and addresses are no longer cut off.

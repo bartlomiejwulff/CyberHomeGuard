@@ -1520,6 +1520,22 @@ class Setup(unittest.TestCase):
                     {"module.fritzbox.host": "a\nb"}, {"general.data_dir": "/tmp"}, {}):
             self.assertEqual(self.req("/api/config", {"values": bad})[0], 400, bad)
 
+    def test_fallback_interface_can_be_set_and_emptied(self):
+        from cyberhomeguard.module.fritzbox import FritzBox as Module
+        self.set_up()
+
+        def shown():
+            return next(f["value"] for sec in self.req("/api/config")[1]["sections"] for f in sec["fields"]
+                        if f["path"] == "module.fritzbox.fallback_interface")
+
+        def used():  # what the module really does after the restart
+            cfg = config.apply_overlay(self.app.file_cfg, self.app.store.get("config", {}))
+            return Module("fritzbox", cfg["module"].get("fritzbox", {}), self.app).fallback
+        self.assertEqual((shown(), used()), ("3-0", "3-0"))  # never set: the form shows what applies
+        for typed, value in (("2-0", "2-0"), ("  ", ""), ("", "")):  # empty is a value here: no fallback
+            self.assertEqual(self.req("/api/config", {"values": {"module.fritzbox.fallback_interface": typed}})[0], 200)
+            self.assertEqual((shown(), used()), (value, value))
+
     def test_overlay_applies_when_starting(self):
         cfg = copy.deepcopy(config.DEFAULTS)
         cfg["general"].update(data_dir=tempfile.mkdtemp(), report="off")

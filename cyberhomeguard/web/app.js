@@ -617,7 +617,7 @@ const views = {
   },
 
   async system() {
-    const d = await api("settings"), s = S.status, save = b => act("settings", b, T("ui.saved"));
+    const d = await api("settings"), s = S.status, save = settingsSaver(d);
     const num = (k, t) => h("label.field", {}, h("span", {}, t), h("input", { type: "number", min: 1, max: 100000, value: d.values[k],
       onchange: e => save({ values: { [k]: Number(e.target.value) } }) }));
     const CONSENT = ["phone", "computer"];
@@ -653,9 +653,9 @@ const views = {
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.content_analysis"))),
           h("p.small.muted", {}, T("ui.content_text")),
           d.categories.filter(k => k !== "unknown").map(k => h("label.check", {}, h("input", { type: "checkbox", checked: d.values.content_categories.includes(k),
-            onchange: async e => { const on = e.target.checked;
+            onchange: async e => { const box = e.target, on = box.checked;
               if (on && CONSENT.includes(k) && !await ask({ title: T("ui.content_q", { category: category(k) }), ok: T("ui.turn_on"),
-                text: T("ui.content_consent") })) return refresh(true);
+                text: T("ui.content_consent") })) { box.checked = false; return; }
               save({ values: { content_categories: on ? [...d.values.content_categories, k] : d.values.content_categories.filter(x => x !== k) } }); } }), category(k))),
           h("label.check", {}, h("input", { type: "checkbox", checked: d.values.evidence !== false, onchange: e => save({ values: { evidence: e.target.checked } }) }),
             h("span", {}, T("ui.store_evidence"), h("br"), h("span.small.muted", {}, T("ui.store_evidence_text")))),
@@ -668,6 +668,29 @@ const views = {
         h("div.acts", {}, langPicker(), h("button.btn", { onclick: logout }, T("ui.logout"))))];
   },
 };
+
+/* Saves without building the page anew: the control already shows the new value, and a rebuild would fold the rules,
+   move the page and drop what is typed elsewhere. One after the other, so that quick changes do not overwrite each other. */
+function settingsSaver(d) {
+  let last = Promise.resolve();
+  return b => {
+    Object.assign(d.values, b.values);  // the lists of categories build on it
+    return last = last.then(async () => {
+      try {
+        await api("settings", b);
+        toast(T("ui.saved"));
+        if (b.values && b.values.notify_from) {  // decides what the badge in the menu counts
+          S.status = await api("status");
+          $(".shell > nav")?.replaceWith(shell());
+        }
+      } catch (e) {
+        if (e.message === "logged-out") return;
+        toast(e.message);
+        await refresh(true);  // not saved: show what really applies
+      }
+    });
+  };
+}
 
 async function settingsCard() {
   const c = await api("config");
