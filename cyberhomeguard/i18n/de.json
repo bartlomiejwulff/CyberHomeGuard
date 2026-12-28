@@ -63,6 +63,8 @@
  "cfg.module.adguard.password": "Passwort",
  "cfg.module.adguard.url": "Adresse von AdGuard Home",
  "cfg.module.adguard.user": "Benutzer",
+ "cfg.module.fritzbox.fallback_interface": "Ersatz-Schnittstelle",
+ "cfg.module.fritzbox.fallback_interface.help": "Springt für 5 Minuten ein, wenn der Mitschnitt auf der Schnittstelle oben ausfällt. Leer = kein Ausweichen. Leer lassen, wenn die FRITZ!Box über ein VPN (z. B. WireGuard) erreicht wird, sonst kann der Mitschnitt sich selbst mitschneiden.",
  "cfg.module.fritzbox.host": "Adresse der FRITZ!Box",
  "cfg.module.fritzbox.interface": "Schnittstelle für den Mitschnitt",
  "cfg.module.fritzbox.interface.help": "Der Test unten findet die richtige.",
