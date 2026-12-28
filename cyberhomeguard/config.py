@@ -26,6 +26,7 @@ EDITABLE = [
     ("fritzbox", [("module.fritzbox.host", "text"), ("module.fritzbox.user", "text"),
                   ("module.fritzbox.password", "secret"), ("module.fritzbox.https", "bool"),
                   ("module.fritzbox.interface", "text"),
+                  ("module.fritzbox.fallback_interface", "text"),  # empty = no fallback
                   ("module.fritzbox.snaplen", "int", (128, 65535)), ("module.fritzbox.self_check", "bool")]),
     ("mail", [("module.mail.enabled", "bool"), ("module.mail.server", "text"), ("module.mail.port", "int", (1, 65535)),
               ("module.mail.encryption", "choice", ("starttls", "ssl", "none")), ("module.mail.user", "text"),
@@ -38,6 +39,7 @@ EDITABLE = [
 ]
 FIELDS = {f[0]: f for _, fields in EDITABLE for f in fields}
 FIELD_DEFAULTS = {"module.fritzbox.host": "192.168.178.1", "module.fritzbox.interface": "1-lan",
+                  "module.fritzbox.fallback_interface": "3-0",
                   "module.fritzbox.snaplen": 1600, "module.fritzbox.self_check": True, "module.mail.port": 587,
                   "module.mail.encryption": "starttls", "module.threats.asn": True}
 

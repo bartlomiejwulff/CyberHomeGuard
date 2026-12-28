@@ -63,6 +63,8 @@
  "cfg.module.adguard.password": "Passwort",
  "cfg.module.adguard.url": "Adresse von AdGuard Home",
  "cfg.module.adguard.user": "Benutzer",
+ "cfg.module.fritzbox.fallback_interface": "Ersatz-Schnittstelle",
+ "cfg.module.fritzbox.fallback_interface.help": "Springt für 5 Minuten ein, wenn der Mitschnitt auf der Schnittstelle oben ausfällt. Leer = kein Ausweichen. Leer lassen, wenn die FRITZ!Box über ein VPN (z. B. WireGuard) erreicht wird, sonst kann der Mitschnitt sich selbst mitschneiden.",
  "cfg.module.fritzbox.host": "Adresse der FRITZ!Box",
  "cfg.module.fritzbox.https": "Per HTTPS verbinden (für Erfahrene)",
  "cfg.module.fritzbox.https.help": "Verschlüsselt Anmeldung, TR-064 und Mitschnitt. CyberHomeGuard merkt sich das Zertifikat der Box und fragt nach, wenn es sich ändert. Das kostet die Box Rechenleistung: danach mit dem Test unten prüfen, ob sie noch hinterherkommt.",

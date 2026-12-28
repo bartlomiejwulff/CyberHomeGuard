@@ -102,9 +102,9 @@ manchen Browsern die Zielnamen.
 
 Die Box erlaubt pro Schnittstelle nur einen Mitschnitt. Vor Test und Diagnose: `systemctl stop cyberhomeguard`. Ist die
 Schnittstelle belegt, beendet der Dienst den alten Mitschnitt selbst, notfalls alle auf der Box (höchstens alle
-15 Minuten), und weicht solange auf `3-0` aus (`fallback_interface = ""` schaltet das ab, wenn 3-0 auf deiner Box nicht
-funktioniert). Von Hand: `cyberhomeguard stop-captures`. Bricht der Mitschnitt aus einem anderen Grund ab, probiert
-`cyberhomeguard diagnose` (etwa vier Minuten) die Varianten nacheinander durch. Die Ausgabe enthält nur Zahlen.
+15 Minuten), und weicht solange auf `3-0` aus (System > Einstellungen > FRITZ!Box, „Ersatz-Schnittstelle“; leer schaltet
+das ab, z. B. wenn 3-0 auf deiner Box nicht funktioniert). Von Hand: `cyberhomeguard stop-captures`. Bricht der Mitschnitt
+aus einem anderen Grund ab, probiert `cyberhomeguard diagnose` (etwa vier Minuten) die Varianten nacheinander durch. Die Ausgabe enthält nur Zahlen.
 
 ### HTTPS zur FRITZ!Box (für Erfahrene)
 

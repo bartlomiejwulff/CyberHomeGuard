@@ -63,6 +63,8 @@
  "cfg.module.adguard.password": "Hasło",
  "cfg.module.adguard.url": "Adres AdGuard Home",
  "cfg.module.adguard.user": "Użytkownik",
+ "cfg.module.fritzbox.fallback_interface": "Interfejs zastępczy",
+ "cfg.module.fritzbox.fallback_interface.help": "Używany przez 5 minut, gdy przechwytywanie na powyższym interfejsie zawiedzie. Puste = bez interfejsu zastępczego. Zostaw puste, jeśli FRITZ!Box jest dostępny przez VPN (np. WireGuard), inaczej przechwytywanie może rejestrować samo siebie.",
  "cfg.module.fritzbox.host": "Adres FRITZ!Box",
  "cfg.module.fritzbox.https": "Łącz przez HTTPS (dla zaawansowanych)",
  "cfg.module.fritzbox.https.help": "Szyfruje logowanie, TR-064 i przechwytywanie. CyberHomeGuard zapamiętuje certyfikat routera i pyta, gdy się zmieni. Kosztuje to moc obliczeniową routera: potem sprawdź testem poniżej, czy nadal nadąża.",

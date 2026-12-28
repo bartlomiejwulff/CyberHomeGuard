@@ -63,6 +63,8 @@
  "cfg.module.adguard.password": "Password",
  "cfg.module.adguard.url": "Address of AdGuard Home",
  "cfg.module.adguard.user": "User",
+ "cfg.module.fritzbox.fallback_interface": "Fallback interface",
+ "cfg.module.fritzbox.fallback_interface.help": "Used for 5 minutes when the capture on the interface above fails. Empty = no fallback. Leave it empty if the FRITZ!Box is reached through a VPN (e.g. WireGuard), otherwise the capture may record itself.",
  "cfg.module.fritzbox.host": "Address of the FRITZ!Box",
  "cfg.module.fritzbox.https": "Connect via HTTPS (for advanced users)",
  "cfg.module.fritzbox.https.help": "Encrypts login, TR-064 and capture. CyberHomeGuard remembers the certificate of the box and asks when it changes. This costs the box computing power: afterwards check with the test below whether it still keeps up.",
