@@ -32,7 +32,8 @@ EDITABLE = [
     ("adguard", [("module.adguard.enabled", "bool"), ("module.adguard.url", "text"), ("module.adguard.user", "text"),
                  ("module.adguard.password", "secret")]),
     ("webhook", [("module.webhook.enabled", "bool"), ("module.webhook.url", "text")]),
-    ("fritzfilter", [("module.fritzfilter.enabled", "bool")]),
+    ("fritzfilter", [("module.fritzfilter.enabled", "bool"), ("module.fritzfilter.hagezi_pro", "bool"),
+                     ("module.fritzfilter.add_detected", "bool")]),
     ("threats", [("module.threats.threatfox_key", "secret"), ("module.threats.asn", "bool")]),
 ]
 FIELDS = {f[0]: f for _, fields in EDITABLE for f in fields}

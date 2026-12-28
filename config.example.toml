@@ -49,6 +49,8 @@ password = ""
 
 [module.fritzfilter]        # FRITZ!OS 8.50+: blocks domains through the DNS filter of the box (for all devices)
 enabled = false            # the list is set up once in the box, see System > FRITZ!Box DNS filter
+hagezi_pro = false         # adds the complete list HaGeZi Pro (ads, tracking; about 240,000 domains, 5 MB)
+add_detected = false       # adds listed threats that a device contacted, without asking. Both only in action mode
 
 [module.dns]               # own DNS server if you do not use AdGuard; can block domains per device
 enabled = false

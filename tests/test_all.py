@@ -3,6 +3,7 @@ import email
 import email.policy
 import io
 import json
+import os
 import socket
 import struct
 import tempfile
@@ -1635,6 +1636,85 @@ class FritzFilterList(unittest.TestCase):
         self.assertEqual(self.ff.domains(), ["c2.demo-botnet.example", "log.unknown-service.cn"])
         p.set_mode("monitor", UI_WHO)  # releases everything
         self.assertEqual(self.ff.domains(), [])
+
+    def with_pro(self, *names):
+        """HaGeZi Pro as if it had been loaded, with filler so that it passes as a complete list."""
+        self.ff.pro = True
+        os.makedirs(os.path.dirname(self.ff.pro_path), exist_ok=True)
+        with open(self.ff.pro_path, "w") as f:
+            f.write("".join(f"{n}\n" for n in (*names, *(f"ad{i}.example" for i in range(1000)))))
+
+    def test_hagezi_pro_with_own_blocks_on_top(self):
+        p, tv = self.app.policy, self.app.store.one("SELECT id FROM device WHERE hostname='Samsung-TV'")["id"]
+        self.with_pro("tracker.example", "ads.shop.example", "shop.example", "cdn.fine.example", "both.example")
+        self.assertEqual(self.ff.text(), "blocked.cyberhomeguard.invalid\n")  # Monitor: no intervention
+        p.set_mode("action", UI_WHO)
+        p.block(tv, "own.example", 60, UI_WHO)
+        p.block(tv, "both.example", 60, UI_WHO)
+        # an exception lets through itself, everything below and whatever above would block it as well
+        self.app.threats.set_ignore({"ads.shop.example", "fine.example"})
+        lines = self.ff.text().split()
+        self.assertEqual(lines[1:4], ["both.example", "own.example", "tracker.example"])
+        self.assertEqual(lines.count("both.example"), 1)
+        self.assertFalse({"ads.shop.example", "shop.example", "cdn.fine.example"} & set(lines))
+        self.assertEqual((len(lines), self.ff.state()["total"]), (1004, 1003))
+        self.app.threats.set_ignore(set())  # exception withdrawn: back in, not the kept copy
+        self.assertIn("ads.shop.example", self.ff.text().split())
+        self.ff.pro = False
+        self.assertEqual(self.ff.state()["total"], 2)
+
+    def test_detected_threats_go_in_by_themselves(self):
+        from cyberhomeguard.threats import parse
+        p, now = self.app.policy, time.time()
+        devs = {d["hostname"]: d["id"] for d in self.app.store.q("SELECT * FROM device")}
+        self.app.threats.replace(parse("t", "Test", "domains", ["evil.example", "bad.example", "worse.example"]))
+        p.set_mode("action", UI_WHO)
+
+        def contact(dev, host):
+            self.app.rules.threats([(devs[dev], "domain", host, ("Test", host), 443, None, None, "out", {})], now)
+            return self.app.store.one("SELECT max(id) id FROM alert")["id"]
+        first = contact("Samsung-TV", "c2.evil.example")
+        contact("Samsung-TV", "bad.example")
+        self.assertEqual(self.ff.own(), [])  # off by default: only proposals
+        self.ff.add_detected = True
+        self.assertEqual(self.ff.own(), ["bad.example", "evil.example"])  # as listed, with all subdomains
+        p.decide(first, False)
+        self.assertEqual(self.ff.own(), ["bad.example"])
+        self.app.threats.set_ignore({"bad.example"})  # false alarm
+        self.assertEqual(self.ff.own(), [])
+        self.app.store.x("UPDATE device SET protected=1 WHERE id=?", devs["ESP-Sensor"])
+        contact("ESP-Sensor", "worse.example")
+        self.assertEqual(self.ff.own(), [])
+        self.app.store.x("UPDATE device SET protected=0")
+        self.assertEqual(self.ff.own(), ["worse.example"])
+        p.set_mode("monitor", UI_WHO)
+        self.assertEqual(self.ff.own(), [])
+
+    def test_loading_hagezi_pro(self):
+        from cyberhomeguard.module import fritzfilter
+        good = "# comment\n" + "".join(f"ad{i}.example\n" for i in range(6000)) + "<html>\nno domain here\n"
+        answers = [good, OSError("offline"), "<html>login</html>", "".join(f"x{i}.example\n" for i in range(1100))]
+        real, asked = fritzfilter.urllib.request.urlopen, []
+
+        def urlopen(req, timeout):
+            asked.append(req.full_url)
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return io.BytesIO(a.encode())
+        fritzfilter.urllib.request.urlopen = urlopen
+        try:
+            self.ff.load_pro()
+            self.ff.load_pro()  # still fresh: not fetched again
+            self.assertEqual((len(asked), self.ff.pro_error), (1, ""))
+            for _ in range(3):  # unreachable, no list, far too short: the good list stays
+                os.utime(self.ff.pro_path, (1, time.time() - 90000))
+                self.ff.load_pro()
+                self.assertTrue(self.ff.pro_error)
+                with open(self.ff.pro_path) as f:
+                    self.assertEqual(f.read().split(), [f"ad{i}.example" for i in range(6000)])
+        finally:
+            fritzfilter.urllib.request.urlopen = real
 
     def test_guide_in_the_interface(self):
         self.assertEqual(self.req("/api/fritzfilter")[0], 401)

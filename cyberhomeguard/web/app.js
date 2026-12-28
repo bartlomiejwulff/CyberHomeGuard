@@ -691,10 +691,15 @@ async function settingsCard() {
 async function fritzfilterCard() {
   const d = await api("fritzfilter"), box = d.box || {};
   const name = [box.model, box.fritzos && "FRITZ!OS " + box.fritzos].filter(Boolean).join(", ");
-  return h("section.card", {}, h("header", {}, h("h2", {}, T("ff.title")), h("span.small.muted", {}, T("ff.entries", { n: d.domains.length }))),
+  return h("section.card", {}, h("header", {}, h("h2", {}, T("ff.title")), h("span.small.muted", {}, T("ff.size", { n: nf(d.total, 0), mb: nf(d.bytes / 1e6, 1) }))),
     box.support && h("p.intro", { class: box.support === "yes" ? "intro ok" : "intro" }, T("ff.support_" + box.support, { box: name })),
     h("ol", {}, h("li", {}, T("ff.step1")), h("li", {}, T("ff.step2"), h("div.bar", {}, h("code.brk.small", {}, d.url), copyBtn(d.url))), h("li", {}, T("ff.step3"))),
     h("p.intro", { class: d.fetched ? "intro ok" : "intro" }, d.fetched ? T("ff.fetched", { when: when(d.fetched.time) }) : T("ff.not_fetched")),
+    d.monitor && (d.pro || d.add_detected) && h("p.intro", {}, T("ff.monitor")),
+    d.pro && h("p.small", {}, d.pro.loaded ? T("ff.pro_loaded", { when: when(d.pro.loaded) }) : T("ff.pro_missing"),
+      d.pro.error && [" ", T("ff.pro_error", { error: d.pro.error })]),
+    d.pro && h("p.small.muted", {}, T("ff.memory")),
+    d.add_detected && h("p.small.muted", {}, T("ff.detected")),
     h("p.small.muted", {}, T("ff.note")),
     d.domains.length ? h("details", {}, h("summary.small", {}, T("ff.show_list")), h("pre.out", {}, d.domains.join("\n"))) : null);
 }
