@@ -56,7 +56,7 @@ class DnsServer(Module):
     def _router(self):
         """Without an upstream of its own: ask the FRITZ!Box, as the devices did before."""
         host = ((self.app.cfg.get("module") or {}).get("fritzbox") or {}).get("host")
-        return [host.split(":")[0] if host and host.count(":") == 1 else host or net.default_router()]
+        return [net.bare_host(host) or net.default_router()]
 
     def run(self):
         self._load()

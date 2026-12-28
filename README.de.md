@@ -106,6 +106,16 @@ Schnittstelle belegt, beendet der Dienst den alten Mitschnitt selbst, notfalls a
 funktioniert). Von Hand: `cyberhomeguard stop-captures`. Bricht der Mitschnitt aus einem anderen Grund ab, probiert
 `cyberhomeguard diagnose` (etwa vier Minuten) die Varianten nacheinander durch. Die Ausgabe enthält nur Zahlen.
 
+### HTTPS zur FRITZ!Box (für Erfahrene)
+
+Normalerweise fragt CyberHomeGuard die FRITZ!Box per HTTP ab. Das Passwort geht dabei nie im Klartext über die Leitung,
+die Sitzungskennung und der Mitschnitt aber schon. System > Einstellungen > FRITZ!Box, „Per HTTPS verbinden“
+verschlüsselt Anmeldung, TR-064 (Port 49443) und Mitschnitt. Das Zertifikat der Box ist selbstsigniert; CyberHomeGuard
+merkt es sich beim ersten Kontakt. Ändert es sich später, etwa nach dem Zurücksetzen auf Werkseinstellungen oder mit
+einem neuen Namen der Box, pausiert die Überwachung, du bekommst eine Mail und bestätigst das neue Zertifikat in den
+Einstellungen. Die Verschlüsselung kostet die Box Rechenleistung: danach den Test laufen lassen.
+Nutzt die Box für HTTPS einen anderen Port, gehört er zur Adresse: `192.168.178.1:8443`.
+
 ## Was geprüft wird
 
 **Bekannte Bedrohungen**, für alle Geräte und ohne Lernphase: Domains und IPs werden mit diesen Listen verglichen. Sie
