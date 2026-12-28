@@ -100,8 +100,9 @@ names are then missing.
 
 The box allows only one capture per interface. Before test and diagnosis: `systemctl stop cyberhomeguard`. If the
 interface is busy, the service ends the old capture itself, if necessary all on the box (at most every 15 minutes),
-and meanwhile falls back to `3-0` (`fallback_interface = ""` turns that off if 3-0 does not work on your box). By hand: `cyberhomeguard stop-captures`. If the capture breaks off for another
-reason, `cyberhomeguard diagnose` (about four minutes) tries the variants one by one. The output contains only numbers.
+and meanwhile falls back to `3-0` (System > Settings > FRITZ!Box, "Fallback interface"; empty turns that off, e.g. if 3-0
+does not work on your box). By hand: `cyberhomeguard stop-captures`. If the capture breaks off for another reason,
+`cyberhomeguard diagnose` (about four minutes) tries the variants one by one. The output contains only numbers.
 
 ## What is checked
 

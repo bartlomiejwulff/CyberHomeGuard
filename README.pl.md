@@ -103,9 +103,9 @@ brakuje nazw celów.
 
 Router pozwala na jedno przechwytywanie na interfejs. Przed testem i diagnozą: `systemctl stop cyberhomeguard`. Gdy
 interfejs jest zajęty, usługa sama kończy stare przechwytywanie, w razie potrzeby wszystkie na routerze (najwyżej co
-15 minut), a w międzyczasie przechodzi na `3-0` (`fallback_interface = ""` to wyłącza, jeśli 3-0 nie działa na twoim
-routerze). Ręcznie: `cyberhomeguard stop-captures`. Jeśli przechwytywanie przerywa się z innego powodu,
-`cyberhomeguard diagnose` (około czterech minut) próbuje kolejno różnych wariantów. Wynik zawiera tylko liczby.
+15 minut), a w międzyczasie przechodzi na `3-0` (System > Ustawienia > FRITZ!Box, „Interfejs zastępczy”; puste pole to
+wyłącza, np. jeśli 3-0 nie działa na twoim routerze). Ręcznie: `cyberhomeguard stop-captures`. Jeśli przechwytywanie
+przerywa się z innego powodu, `cyberhomeguard diagnose` (około czterech minut) próbuje kolejno różnych wariantów. Wynik zawiera tylko liczby.
 
 ## Co jest sprawdzane
 

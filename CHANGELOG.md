@@ -1,9 +1,13 @@
 # Changelog
 
-## 0.9.11
+## 0.9.12
 - FRITZ!Box DNS filter: the list for the box can now contain the complete HaGeZi Pro (ads, tracking; about 240,000 domains, 5 MB), loaded once a day. Blocks from CyberHomeGuard come on top; duplicates and your exceptions are left out. The box still needs only one address.
 - Second option: listed threats that a device contacted go into the list without asking. Marking the alert as a false alarm or rejecting the proposal takes the domain out again; protected devices do not count.
 - Both are off by default, work only in action mode and are set under System > Settings > FRITZ!Box DNS filter. The card shows the number of domains and the size, because the internal memory of the box is the limit: during an update it needs about twice the size of the list.
+
+## 0.9.10
+- The fallback interface of the capture can be set in the web interface (System > Settings > FRITZ!Box); empty turns the fallback off, e.g. when the box is reached through a VPN. So far this was only possible with `fallback_interface` in `config.toml`.
+- Fix: changing a rule, threshold or category on the system page rebuilt the whole page; the list of rules folded up and the page jumped. The page now stays as it is.
 
 ## 0.9.9
 - The same finding on several devices (e.g. DNS bypass to dns.google on the TV and the phone) is one card with the devices listed; each name opens the details for that device, "Seen" applies to all. Each device keeps its own incident; critical findings and those waiting for a decision stay on their own.
