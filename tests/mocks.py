@@ -1,10 +1,8 @@
 """Fake counterparts: FRITZ!Box, AdGuard Home and a mail server."""
 import hashlib
 import json
-import os
 import re
 import socketserver
-import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -12,13 +10,8 @@ from urllib.parse import parse_qs, urlsplit
 from cyberhomeguard.module.fritzbox import login_response
 
 
-def serve(handler, cert=None, **attrs):
-    """cert: name of a self-signed test certificate next to this file; the server then speaks HTTPS."""
+def serve(handler, **attrs):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    if cert:
-        srv.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        srv.context.load_cert_chain(os.path.join(os.path.dirname(__file__), cert))
-        srv.socket = srv.context.wrap_socket(srv.socket, server_side=True)
     srv.daemon_threads = True
     for k, v in attrs.items():
         setattr(srv, k, v)

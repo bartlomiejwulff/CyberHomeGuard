@@ -669,21 +669,6 @@ const views = {
   },
 };
 
-function certBox() {  // a changed certificate of the FRITZ!Box: old and new fingerprint, and a button to confirm the new one
-  const box = h("div");
-  const load = async () => {
-    const { changed } = await api("fritzcert");
-    box.replaceChildren(...(changed.length ? [h("div.notice", {}, h("p", {}, T("ui.cert_text")),
-      changed.map(c => h("p.small.brk", {}, h("strong", {}, c.where), h("br"), T("ui.cert_old", { fp: c.old }), h("br"), T("ui.cert_new", { fp: c.new }))),
-      h("button.btn", { onclick: async () => {
-        try { await api("fritzcert", { accept: Object.fromEntries(changed.map(c => [c.where, c.new])) }); }
-        catch (e) { if (e.message !== "logged-out") toast(e.message); return load(); }
-        await waitRestart(); refresh(true);
-      } }, T("ui.cert_accept")))] : []));
-  };
-  return { box, load };
-}
-
 /* Saves without building the page anew: the control already shows the new value, and a rebuild would fold the rules,
    move the page and drop what is typed elsewhere. One after the other, so that quick changes do not overwrite each other. */
 function settingsSaver(d) {
@@ -708,18 +693,17 @@ function settingsSaver(d) {
 }
 
 async function settingsCard() {
-  const c = await api("config"), cert = certBox();
-  await cert.load();
+  const c = await api("config");
   return h("section.card", {}, h("header", {}, h("h2", {}, T("ui.settings"))), h("p.small.muted", {}, T("ui.settings_text")),
     c.sections.map(sec => {
       const f = cfgFields(sec), out = h("p.small.muted", { role: "status" }), extra = [];
       if (sec.id === "fritzbox") {
-        extra.push(h("button.btn", { onclick: async () => { await resultLine(out, () => fritzCheck(f.values())())(); await cert.load(); } }, T("ui.check_connection")));
+        extra.push(h("button.btn", { onclick: resultLine(out, () => fritzCheck(f.values())()) }, T("ui.check_connection")));
       }
       if (sec.id === "mail") extra.push(h("button.btn", { onclick: resultLine(out, () => mailTest(f.values())()) }, T("ui.send_test")));
-      return h("details.cfg", { open: sec.id === "fritzbox" && (cert.box.firstChild || c.fritztest && c.fritztest.running) ? true : null },
+      return h("details.cfg", { open: sec.id === "fritzbox" && c.fritztest && c.fritztest.running ? true : null },
         h("summary", {}, T("cfg.section." + sec.id)),
-        sec.id === "fritzbox" && cert.box, f.rows, out,
+        f.rows, out,
         h("div.acts", {}, h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) refresh(true); } }, T("ui.save")), extra),
         sec.id === "fritzbox" && h("div.gap", {}, h("p.small.muted", {}, T("ui.test_text")),
           fritzTestBox(c.fritztest, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) refresh(true); }),

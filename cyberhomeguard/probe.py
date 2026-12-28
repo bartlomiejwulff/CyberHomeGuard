@@ -11,6 +11,7 @@ import time
 
 from . import packets as P
 from . import quic
+from .module import secret
 from .module.fritzbox import FILTER, INFO, Client
 from .registry import LocalNets, ip_str
 
@@ -55,7 +56,7 @@ def run(cfg, seconds=15, out=print, transfer=transfer):
         out("The section [module.fritzbox] is missing in the configuration.")
         return 1
     host = mc.get("host", "fritz.box")
-    c = Client.configured(mc, cfg)
+    c = Client(host, mc.get("user", ""), secret(mc), mc.get("tr064_port", 49000))
     nets = LocalNets(cfg["network"]["local_nets"])
     out(f"{'FRITZ!Box':<23}{host}")
     try:

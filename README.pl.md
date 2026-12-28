@@ -107,16 +107,6 @@ interfejs jest zajęty, usługa sama kończy stare przechwytywanie, w razie potr
 wyłącza, np. jeśli 3-0 nie działa na twoim routerze). Ręcznie: `cyberhomeguard stop-captures`. Jeśli przechwytywanie
 przerywa się z innego powodu, `cyberhomeguard diagnose` (około czterech minut) próbuje kolejno różnych wariantów. Wynik zawiera tylko liczby.
 
-### HTTPS do FRITZ!Box (dla zaawansowanych)
-
-Domyślnie CyberHomeGuard odpytuje FRITZ!Box przez HTTP. Hasło nigdy nie jest wysyłane otwartym tekstem, ale
-identyfikator sesji i przechwycony ruch już tak. System > Ustawienia > FRITZ!Box, „Łącz przez HTTPS” szyfruje logowanie,
-TR-064 (port 49443) i przechwytywanie. Certyfikat routera jest samopodpisany; CyberHomeGuard zapamiętuje go przy
-pierwszym kontakcie. Jeśli później się zmieni, np. po przywróceniu ustawień fabrycznych lub zmianie nazwy routera,
-monitorowanie zostaje wstrzymane, dostajesz e-mail i potwierdzasz nowy certyfikat w ustawieniach. Szyfrowanie kosztuje
-moc obliczeniową routera: potem uruchom test.
-Jeśli router używa innego portu HTTPS, dodaj go do adresu: `192.168.178.1:8443`.
-
 ## Co jest sprawdzane
 
 **Znane zagrożenia**, dla wszystkich urządzeń i bez fazy nauki: domeny i adresy IP są porównywane z tymi listami.

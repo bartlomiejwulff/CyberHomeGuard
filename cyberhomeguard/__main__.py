@@ -95,9 +95,10 @@ def main():
             from . import diagnose
             return diagnose.run(cfg)
         if a.command == "stop-captures":
+            from .module import secret
             from .module.fritzbox import Client
             mc = cfg["module"]["fritzbox"]
-            Client.configured(mc, cfg).stop_captures()
+            Client(mc.get("host", "fritz.box"), mc.get("user", ""), secret(mc)).stop_captures()
             print("The FRITZ!Box was told to stop all captures. Stuck ones are sometimes only freed after "
                   "about 16 minutes or a restart.")
             return 0
