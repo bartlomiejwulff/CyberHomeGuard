@@ -104,15 +104,6 @@ and meanwhile falls back to `3-0` (System > Settings > FRITZ!Box, "Fallback inte
 does not work on your box). By hand: `cyberhomeguard stop-captures`. If the capture breaks off for another reason,
 `cyberhomeguard diagnose` (about four minutes) tries the variants one by one. The output contains only numbers.
 
-### HTTPS to the FRITZ!Box (for advanced users)
-
-By default CyberHomeGuard asks the FRITZ!Box over HTTP. The password is never sent in the clear, but the session ID and
-the captured traffic are. System > Settings > FRITZ!Box, "Connect via HTTPS" encrypts login, TR-064 (port 49443) and
-capture. The certificate of the box is self-signed; CyberHomeGuard remembers it at the first contact. If it changes
-later, e.g. after a factory reset or with a new name of the box, monitoring pauses, you get a mail, and you confirm the
-new certificate in the settings. Encryption costs the box computing power: run the test afterwards.
-If the box uses another port for HTTPS, add it to the address: `192.168.178.1:8443`.
-
 ## What is checked
 
 **Known threats**, for all devices and without a learning phase: domains and IPs are compared with these lists. They

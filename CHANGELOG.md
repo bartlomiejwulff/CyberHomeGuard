@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.13
+- Removed: HTTPS to the FRITZ!Box (new in 0.9.11). In practice encrypting the capture cost far too much computing power. Login, TR-064 and capture use HTTP again as before 0.9.11. Nothing to do when updating: if the option was on, the saved setting (also `https = true` in `config.toml`) is ignored, and an address with `https://` is asked over HTTP.
+
 ## 0.9.12
 - FRITZ!Box DNS filter: the list for the box can now contain the complete HaGeZi Pro (ads, tracking; about 240,000 domains, 5 MB), loaded once a day. Blocks from CyberHomeGuard come on top; duplicates and your exceptions are left out. The box still needs only one address.
 - Second option: listed threats that a device contacted go into the list without asking. Marking the alert as a false alarm or rejecting the proposal takes the domain out again; protected devices do not count.

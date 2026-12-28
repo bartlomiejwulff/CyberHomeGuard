@@ -17,7 +17,7 @@ import urllib.request
 from .. import __version__
 from ..i18n import ref
 from ..names import is_ip_label
-from . import Module
+from . import Module, secret
 
 # Models with the DNS filter according to reports up to FRITZ!OS 8.50; others may get it later. Not every model with
 # FRITZ!OS 8.50 has it, so for others the answer is "maybe": look whether the menu is there.
@@ -199,7 +199,8 @@ class FritzFilter(Module):
         if not mc:
             return
         try:
-            info = Client.configured(mc, self.app.cfg).call(INFO, "GetInfo")
+            info = Client(mc.get("host", "fritz.box"), mc.get("user", ""), secret(mc), mc.get("tr064_port", 49000)
+                          ).call(INFO, "GetInfo")
         except Exception as e:
             self.log.info("FRITZ!Box model not readable: %s", e)
             return

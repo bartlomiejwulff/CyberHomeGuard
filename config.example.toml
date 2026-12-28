@@ -17,7 +17,6 @@ enabled = true
 host = "192.168.178.1"
 user = "cyberhomeguard"    # own FRITZ!Box user with the permission "FRITZ!Box Settings"
 password = ""
-https = false              # true: encrypted to the box; its certificate is remembered at the first contact
 snaplen = 1600             # smaller (e.g. 512) relieves the box, but costs some target names
 interface = "1-lan"        # what fits your box: cyberhomeguard test-fritzbox
 fallback_interface = "3-0" # used for 5 minutes when the interface fails; "" = never (if 3-0 aborts on your box)
