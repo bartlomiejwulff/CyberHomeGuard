@@ -24,7 +24,8 @@ EDITABLE = [
     ("general", [("general.language", "choice", LANGUAGES), ("general.report", "choice", REPORTS),
                  ("web.address", "text"), ("general.update_check", "bool")]),
     ("fritzbox", [("module.fritzbox.host", "text"), ("module.fritzbox.user", "text"),
-                  ("module.fritzbox.password", "secret"), ("module.fritzbox.interface", "text"),
+                  ("module.fritzbox.password", "secret"), ("module.fritzbox.https", "bool"),
+                  ("module.fritzbox.interface", "text"),
                   ("module.fritzbox.fallback_interface", "text"),  # empty = no fallback
                   ("module.fritzbox.snaplen", "int", (128, 65535)), ("module.fritzbox.self_check", "bool")]),
     ("mail", [("module.mail.enabled", "bool"), ("module.mail.server", "text"), ("module.mail.port", "int", (1, 65535)),

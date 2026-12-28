@@ -26,6 +26,16 @@ def default_router():
     return g[0] if g else "fritz.box"
 
 
+def bare_host(host):
+    """Only the name or address from what may be given as "http://fritz.box:80/"."""
+    host = (host or "").strip()
+    if "://" in host:
+        host = host.split("://", 1)[1].split("/")[0]
+    if host.startswith("["):  # [IPv6]:port
+        return host[1:].split("]")[0]
+    return host.split(":")[0] if host.count(":") == 1 else host
+
+
 def addresses(host):
     """IP addresses of a host given by address or name ("fritz.box"); empty if it cannot be resolved."""
     host = (host or "").strip().strip("[]")
@@ -44,6 +54,4 @@ def addresses(host):
 def router_ips(cfg):
     """All addresses under which the router may appear: the gateways and the FRITZ!Box from the configuration."""
     host = ((cfg.get("module") or {}).get("fritzbox") or {}).get("host", "")
-    if host and not host.startswith("[") and host.count(":") == 1:
-        host = host.split(":")[0]  # host:port
-    return set(gateways()) | addresses(host)
+    return set(gateways()) | addresses(bare_host(host))

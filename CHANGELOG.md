@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.11
+- Optional: HTTPS to the FRITZ!Box for login, TR-064 (port 49443) and capture (System > Settings > FRITZ!Box, or `https = true` in `config.toml`). Off by default. The certificate of the box is self-signed, so CyberHomeGuard remembers it at the first contact and stops with a mail and a note when it changes, until the new one is confirmed in the settings. There is no silent fallback to HTTP. Encryption costs the box computing power; `test-fritzbox` shows whether it keeps up.
+- Fixed: with an address like `http://192.168.178.1` for the FRITZ!Box, the capture on the LAN interface no longer noticed when it was capturing itself, and the box was not recognised as router.
+
 ## 0.9.10
 - The fallback interface of the capture can be set in the web interface (System > Settings > FRITZ!Box); empty turns the fallback off, e.g. when the box is reached through a VPN. So far this was only possible with `fallback_interface` in `config.toml`.
 - Fix: changing a rule, threshold or category on the system page rebuilt the whole page; the list of rules folded up and the page jumped. The page now stays as it is.
