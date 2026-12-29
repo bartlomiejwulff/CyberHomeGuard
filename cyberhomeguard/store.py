@@ -79,7 +79,7 @@ class Store:
         self.db.execute("UPDATE alert SET level='info' WHERE level='notice'")  # one level less since 0.9.3
         if "remotes" not in {r[1] for r in self.db.execute("PRAGMA table_info(traffic)")}:  # before 0.6
             self.db.execute("ALTER TABLE traffic ADD COLUMN remotes INTEGER DEFAULT 0")
-        if "category_by" not in {r[1] for r in self.db.execute("PRAGMA table_info(device)")}:  # before 0.9.14
+        if "category_by" not in {r[1] for r in self.db.execute("PRAGMA table_info(device)")}:  # before 0.9.15
             self.db.execute("ALTER TABLE device ADD COLUMN category_by TEXT")
         self.x("UPDATE alert SET incident=id WHERE incident IS NULL")
 

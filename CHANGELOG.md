@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.14
+## 0.9.15
 - Better recognition of the device category. Many more names are understood (vacuum robots, printers, heating, solar, NAS, consoles, phones by model), also with umlauts and spaces. If the name says nothing, the vendor of the MAC address counts, and after two days the services a device talks to (e.g. the update server of a TV).
 - Fixed wrong matches: "Jonas-PC" was a server because of "nas", a Nintendo Switch a network switch, "Worx-Landroid" a phone, and the placeholder names of the FRITZ!Box such as "PC-192-168-178-21" a computer.
 - In doubt a device stays "unknown", which is watched. The traffic alone never leads to a category that is watched less, and devices with a private MAC address (phones) are never classified by it.
