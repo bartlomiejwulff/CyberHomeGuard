@@ -170,7 +170,7 @@ Every alert has one of three levels, each with a plain sentence in the interface
 | Warning | Unusual, but often harmless. Worth a look. (scan, password guessing, unusual upload) |
 | Info | No reason to worry, just for your information. (new device, new target, tracker) |
 
-System > Alerts > “Notify me from” decides from which level on you get mails and the counter counts (default: warning). Everything below is still recorded and appears under Alerts > All.
+System > Alerts and blocks > “Notify me from” decides from which level on you get mails and the counter counts (default: warning). Everything below is still recorded and appears under Alerts > All.
 
 ## Incidents
 

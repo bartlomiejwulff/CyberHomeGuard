@@ -2429,6 +2429,9 @@ class Web(unittest.TestCase):
         self.assertEqual(inc["remotes"][0]["list"], "Domains")
         self.assertTrue(inc["guidance"][0]["steps"])
         self.assertEqual(inc["alerts"][0]["state"], "open")
+        self.assertEqual(inc["title"], v["title"])  # page and list agree
+        api, two = self.srv.api, [{"rule": "threat"}, {"rule": "scan"}]
+        self.assertNotIn("2", api._title(two[0], two))  # not "2× Known threat"
         self.req("/api/incident", {"id": v["id"], "rating": "harmless"})  # answers the proposal, too
         self.assertEqual(self.req(f"/api/incident?id={v['id']}")[1]["alerts"][0]["state"], "done")
         self.assertEqual(self.req("/api/incident", {"id": v["id"], "note": "war ich", "rating": "harmless"})[0], 200)

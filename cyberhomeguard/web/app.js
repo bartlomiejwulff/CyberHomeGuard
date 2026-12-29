@@ -249,6 +249,7 @@ function incidentItem(v, withDevice = true) {
     h("div.acts", {},
       !many && h("button.btn.main", { onclick: () => openIncident(v.id) }, T("ui.details")),
       quick && h("button.btn.stop", { onclick: () => blockDialog(v.device_id, v.device, v.scope_domain ? v.domain : null, v.alert) }, T("ui.block_dots")),
+      quick && h("button.btn", { onclick: () => act("alert", { id: v.alert, action: "reject" }, T("ui.not_blocked")) }, T("ui.dont_block")),
       v.new && h("button.btn", { onclick: seen }, T("ui.seen")),
       v.rating !== "open" && h("span.tag", {}, RATE()[v.rating])));
 }
@@ -289,11 +290,11 @@ function guide(x) {
   return [x.meaning && h("p", {}, x.meaning),
     x.harmless && h("p.small.muted.gap", {}, h("strong", {}, T("ui.harmless_if")), x.harmless),
     x.steps.length ? [h("h3", {}, T("ui.what_now")), h("ol.steps", {}, x.steps.map(s => h("li", {}, s)))] : null,
-    x.commands.length ? [h("h3", {}, T("ui.commands")), x.commands.map(b => h("div.cmd", {}, h("div.small.muted", {}, b.title, " · ", copyBtn(b.command)), h("pre", {}, b.command)))] : null];
+    x.commands.length ? h("details", {}, h("summary", {}, T("ui.commands")), x.commands.map(b => h("div.cmd", {}, h("div.small.muted", {}, b.title, " · ", copyBtn(b.command)), h("pre", {}, b.command)))) : null];
 }
 function openIncident(id) { S.incident = id; S.tab = "incident"; history.pushState(pos(), "", "#incident-" + id); scrollTo(0, 0); refresh(true); }
 
-function alertItem(a, withDevice = true) {
+function alertItem(a, withDevice = true, seen = true) {
   const open = a.state === "open", fresh = a.state === "new";
   return h("li.alert", {},
     h("div.head", {}, levelChip(a.level), h("span.lvl.lvl-" + a.level, {}, a.title),
@@ -303,7 +304,7 @@ function alertItem(a, withDevice = true) {
     (open || fresh) && h("div.acts", {},
       open && h("button.btn.stop", { onclick: () => blockDialog(a.device_id, a.device, a.scope_domain ? a.domain : null, a.id) }, T("ui.block_dots")),
       open && h("button.btn", { onclick: () => act("alert", { id: a.id, action: "reject" }, T("ui.not_blocked")) }, T("ui.dont_block")),
-      fresh && h("button.btn", { onclick: () => act("alert", { id: a.id, action: "seen" }) }, T("ui.seen")),
+      fresh && seen && h("button.btn", { onclick: () => act("alert", { id: a.id, action: "seen" }) }, T("ui.seen")),
       ["threat", "residential_proxy", "suspicious_ip"].includes(a.rule) && h("button.btn", { onclick: async () => {
         if (await ask({ title: T("ui.false_alarm_q"), text: T("ui.false_alarm_text", { domain: a.domain }), ok: T("ui.dont_report") }))
           act("alert", { id: a.id, action: "exception" }, T("ui.no_longer_reported")); } }, T("ui.false_alarm")),
@@ -388,6 +389,8 @@ function updateNote(s) {
     h("a", { href: "https://github.com/bartlomiejwulff/CyberHomeGuard/blob/main/CHANGELOG.md", target: "_blank", rel: "noopener noreferrer" }, T("ui.whats_new")));
 }
 
+function goSystem(part) { S.part = part; go("system"); }
+
 const views = {
   async overview() {
     if (S.status.setup === "running" && !S.setupShown) { S.setupShown = true; S.tab = "setup"; return views.setup(); }
@@ -399,21 +402,21 @@ const views = {
       !source && h("div.notice", {}, T("ui.no_source")),
       stale && h("div.notice", {}, s.last_packet ? T("ui.no_packets", { when: when(s.last_packet) }) + " " : T("ui.no_packets_yet") + " ",
         s.fault ? s.fault.replace(/[.?]?$/, m => (m || ".") + " ") : "",
-        h("button.linkbtn", { onclick: () => go("system") }, T("ui.check_modules"))),
+        h("button.linkbtn", { onclick: () => goSystem("settings") }, T("ui.check_modules"))),
       s.check === "on" ? h("div.notice", {}, T("fb.accel_on"))
         : s.check !== "ok" && s.coverage !== null && s.coverage < 60 && h("div.notice", {}, T("ui.low_coverage", { n: s.coverage }) + " " + s.coverage_why),
       s.setup === "running" && h("div.notice.calm", {}, T("ui.setup_unfinished"), " ", h("button.linkbtn", { onclick: () => go("setup") }, T("ui.setup_continue"))),
       s.learning_days > 0 && h("div.notice.calm", {}, T("ui.learning_phase", { n: s.learning_days })),
-      source && !s.modules.some(m => m.name === "mail" || m.name === "webhook") && h("div.notice.calm", {}, T("ui.no_mail")),
+      source && !s.modules.some(m => m.name === "mail" || m.name === "webhook") && h("div.notice.calm", {}, T("ui.no_mail"), " ", h("button.linkbtn", { onclick: () => goSystem("settings") }, T("ui.set_up_mail"))),
       s.lag > 30 && h("div.notice", {}, T("ui.lagging", { n: nf(s.lag, 0) })),
+      h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.open_alerts")),
+        s.new > d.incidents.length && h("button.linkbtn", { onclick: () => go("alerts") }, T("ui.see_all", { n: s.new }))),
+        d.incidents.length ? h("ul.rows", {}, d.incidents.map(v => incidentItem(v))) : h("p.empty", {}, T("ui.nothing_unusual")))),
       h("div.tiles", {},
         h("div.tile", {}, h("span.small", {}, T("ui.sent")), h("b", {}, bytes(d.up)), h("span.small.muted", {}, delta(d.up, d.up_prev))),
         h("div.tile", {}, h("span.small", {}, T("ui.received")), h("b", {}, bytes(d.down)), h("span.small.muted", {}, delta(d.down, d.down_prev))),
         h("div.tile", {}, h("span.small", {}, T("ui.active_devices")), h("b", {}, nf(d.active, 0)), h("span.small.muted", {}, T("ui.with_tracking", { n: d.trackers }))),
         h("div.tile", {}, h("span.small", {}, T("ui.blocked_lookups")), h("b", {}, nf(d.blocked, 0)), h("span.small.muted", {}, T("ui.via_dns")))),
-      h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.open_alerts")),
-        s.new > d.incidents.length && h("button.linkbtn", { onclick: () => go("alerts") }, T("ui.see_all", { n: s.new }))),
-        d.incidents.length ? h("ul.rows", {}, d.incidents.map(v => incidentItem(v))) : h("p.empty", {}, T("ui.nothing_unusual")))),
       charts(d.series),
       h("div.grid", {},
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.top_senders"))), d.devices.length
@@ -514,29 +517,41 @@ const views = {
     const order = ["critical", "warning", "info"];
     const span = d.last - d.first > 90 ? T("ui.span", { a: when(d.first), b: when(d.last) }) : when(d.first);
     const top = d.alerts.reduce((a, b) => order.indexOf(a.level) <= order.indexOf(b.level) ? a : b);
-    const note = h("textarea", { rows: 3, maxlength: 2000, placeholder: T("ui.note_placeholder") }); note.value = d.note || "";
-    const sameRule = new Set(d.alerts.map(a => a.rule)).size === 1;
+    const note = h("textarea", { rows: 3, maxlength: 2000, "aria-label": T("ui.note"), placeholder: T("ui.note_placeholder") }); note.value = d.note || "";
+    const SHOWN = 3, row = a => {
+      const evs = a.details.events || [];
+      return [alertItem(a, false, d.alerts.length === 1), evs.length ? h("li.events", {}, h("details", {},
+        h("summary", {}, (evs.length > 1 ? T("ui.events_n", { n: evs.length }) : T("ui.event")) + (a.count > evs.length ? T("ui.of_n", { n: nf(a.count, 0) }) : "")),
+        a.details.list ? h("p.small", {}, T("ui.list"), a.details.list) : null,
+        h("div.scroll", {}, h("table.ev", {}, h("thead", {}, h("tr", {}, h("th", {}, T("ui.time")), h("th", {}, T("ui.direction")), h("th", {}, T("ui.remote")), h("th", {}, "Port"), h("th.r.hide-s", {}, T("ui.volume")))),
+          h("tbody", {}, evs.slice().reverse().map(e => h("tr", {}, evLine(e)))))))) : null];
+    };
+    // what waits for a decision first, then by severity
+    const alerts = d.alerts.slice().sort((a, b) => (b.state === "open") - (a.state === "open") || order.indexOf(a.level) - order.indexOf(b.level));
     return [h("button.linkbtn", { onclick: () => go("alerts") }, T("ui.all_alerts")),
-      h("div.top", {}, h("h1.brk", {}, (d.alerts.length > 1 ? `${d.alerts.length}× ` : "") + top.title + (sameRule ? "" : T("ui.and_others")))),
+      h("div.top", {}, h("h1.brk", {}, d.title)),
       h("p.muted.lead", {}, h("button.linkbtn", { onclick: () => openDevice(g.id) }, g.display || T("ui.deleted_device")),
         ` · ${span}` + (g.ip4 ? ` · ${g.ip4}` : ""), d.rating !== "open" ? [" ", h("span.tag", {}, RATE()[d.rating])] : null),
       h("div.meaning.meaning-" + top.level, {}, levelChip(top.level), " ", T(`level.${top.level}.meaning`)),
 
+      h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rating"))),
+        h("div.acts", {}, h("div.seg", { role: "group", "aria-label": T("ui.rating") }, Object.entries(RATE()).map(([k, t]) =>
+          h("button", { "aria-pressed": String(d.rating === k), onclick: () => act("incident", { id: d.id, rating: k }, T("ui.saved")) }, t))),
+          d.alerts.length > 1 && d.alerts.some(a => a.state === "new") && h("button.btn", { onclick: () => act("incident", { id: d.id, action: "seen" }, T("ui.marked_seen")) }, T("ui.mark_all_seen"))),
+        h("details", { open: d.note ? true : null }, h("summary", {}, T("ui.note")), note,
+          h("div.acts", {}, h("button.btn", { onclick: () => act("incident", { id: d.id, note: note.value }, T("ui.note_saved")) }, T("ui.save_note")))))),
+
       h("div.stack", {}, d.guidance.slice(0, 1).map(x => h("section.card", {},
-          h("header", {}, h("h2", {}, d.guidance.length > 1 ? T("ui.guidance_for", { title: x.title }) : T("ui.guidance"))), guide(x))),
-        d.guidance.length > 1 && h("section.card", {}, h("header", {}, h("h2", {}, T("ui.more_guidance"))),
-          h("ul.rows", {}, d.guidance.slice(1).map(x => h("li.events", {}, h("details", {}, h("summary", {}, x.title), h("div.gap", {}, guide(x)))))))),
+          h("header", {}, h("h2", {}, d.guidance.length > 1 ? T("ui.guidance_for", { title: x.title }) : T("ui.guidance"))), guide(x)))),
 
       h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, d.alerts.length > 1 ? T("ui.alerts_n", { n: d.alerts.length }) : T("ui.alert"))),
-        h("ul.rows", {}, d.alerts.map(a => {
-          const evs = a.details.events || [];
-          return [alertItem(a, false), evs.length ? h("li.events", {}, h("details", { open: d.alerts.length === 1 ? true : null },
-            h("summary", {}, (evs.length > 1 ? T("ui.events_n", { n: evs.length }) : T("ui.event")) + (a.count > evs.length ? T("ui.of_n", { n: nf(a.count, 0) }) : "")),
-            a.details.list ? h("p.small", {}, T("ui.list"), a.details.list) : null,
-            h("div.scroll", {}, h("table.ev", {}, h("thead", {}, h("tr", {}, h("th", {}, T("ui.time")), h("th", {}, T("ui.direction")), h("th", {}, T("ui.remote")), h("th", {}, "Port"), h("th.r.hide-s", {}, T("ui.volume")))),
-              h("tbody", {}, evs.slice().reverse().map(e => h("tr", {}, evLine(e)))))))) : null];
-        })))),
+        h("ul.rows", {}, alerts.slice(0, SHOWN).map(row)),
+        alerts.length > SHOWN && h("details", {}, h("summary", {}, T("ui.more_alerts", { n: alerts.length - SHOWN })), h("ul.rows", {}, alerts.slice(SHOWN).map(row))))),
 
+      d.guidance.length > 1 && h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.more_guidance"))),
+          h("ul.rows", {}, d.guidance.slice(1).map(x => h("li.events", {}, h("details", {}, h("summary", {}, x.title), h("div.gap", {}, guide(x)))))))),
+
+      h("details.tech", {}, h("summary", {}, T("ui.technical")),
       d.remotes.length ? h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.remotes"))),
         h("ul.rows", {}, d.remotes.map(c => h("li", {},
           h("div.head", {}, h("strong.brk", {}, c.value), " ", copyBtn(c.value), c.list ? h("span.tag.bad", {}, c.list) : null),
@@ -558,14 +573,7 @@ const views = {
 
       d.evidence.length ? h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.evidence"))),
         h("p.small.muted", {}, T("ui.evidence_text")),
-        h("ul.rows", {}, d.evidence.map(b => h("li", {}, h("a.brk", { href: b.url, download: "" }, b.name), h("span.small.muted", {}, " · " + T("ui.packets", { n: nf(b.packets, 0) }))))))) : null,
-
-      h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rating"))),
-        h("div.seg", { role: "group", "aria-label": T("ui.rating") }, Object.entries(RATE()).map(([k, t]) =>
-          h("button", { "aria-pressed": String(d.rating === k), onclick: () => act("incident", { id: d.id, rating: k }, T("ui.saved")) }, t))),
-        h("label.field.gap", {}, h("span", {}, T("ui.note")), note),
-        h("div.acts", {}, h("button.btn.main", { onclick: () => act("incident", { id: d.id, note: note.value }, T("ui.note_saved")) }, T("ui.save_note")),
-          d.alerts.some(a => a.state === "new") && h("button.btn", { onclick: () => act("incident", { id: d.id, action: "seen" }, T("ui.marked_seen")) }, T("ui.mark_all_seen")))))];
+        h("ul.rows", {}, d.evidence.map(b => h("li", {}, h("a.brk", { href: b.url, download: "" }, b.name), h("span.small.muted", {}, " · " + T("ui.packets", { n: nf(b.packets, 0) }))))))) : null)];
   },
 
   async blocks() {
@@ -623,7 +631,11 @@ const views = {
     const num = (k, t) => h("label.field", {}, h("span", {}, t), h("input", { type: "number", min: 1, max: 100000, value: d.values[k],
       onchange: e => save({ values: { [k]: Number(e.target.value) } }) }));
     const CONSENT = ["phone", "computer"];
-    return [h("div.top", {}, h("h1", {}, T("ui.system"))),
+    const PARTS = { settings: T("ui.settings"), alerts: T("ui.part_alerts"), expert: T("ui.part_expert") };
+    const part = PARTS[S.part] ? S.part : "settings";
+    const head = [h("div.top", {}, h("h1", {}, T("ui.system"))), h("div.seg.parts", { role: "group", "aria-label": T("ui.system") },
+      Object.entries(PARTS).map(([k, t]) => h("button", { "aria-pressed": String(part === k), onclick: () => { S.part = k; refresh(true); } }, t)))];
+    if (part === "settings") return [...head,
       h("div.stack", {},
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.modules"))), s.modules.length ? h("ul.rows", {}, s.modules.map(m => h("li", {},
           h("strong", {}, m.title), " ", h("span.tag", {}, m.ok ? T("ui.running") : T("ui.faulty")), h("div.brk", {}, m.status),
@@ -631,6 +643,11 @@ const views = {
           m.name === "mail" && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))))) : h("p.empty", {}, T("ui.no_modules"))),
         await settingsCard(),
         s.modules.some(m => m.name === "fritzfilter") && await fritzfilterCard(),
+        updateNote(s),
+        h("p.small.muted", {}, T("ui.version", { v: s.version, since: when(s.since), packets: nf(s.packets, 0), dns: nf(s.dns, 0) })),
+        h("div.acts", {}, langPicker(), h("button.btn", { onclick: logout }, T("ui.logout"))))];
+    if (part === "alerts") return [...head,
+      h("div.stack", {},
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.alerts"))),
           h("label.field", {}, h("span", {}, T("ui.notify_from")),
             h("select", { onchange: e => save({ values: { notify_from: e.target.value } }) }, ["critical", "warning", "info"].map(l =>
@@ -651,6 +668,10 @@ const views = {
             save({ values: { device_block: box.checked } }); } }),
             h("span", {}, T("ui.device_block"), h("br"), h("span.small.muted", {}, T("ui.device_block_help")))),
           h("div.grid.gap", {}, num("block_minutes", T("ui.block_minutes")))),
+        d.exceptions.length ? h("section.card", {}, h("header", {}, h("h2", {}, T("ui.false_alarms"))), h("ul.rows", {}, d.exceptions.map(x =>
+          h("li.bar", {}, h("span.brk", {}, x), h("button.linkbtn", { onclick: () => act("exception", { remove: x }, T("ui.reported_again")) }, T("ui.report_again")))))) : null)];
+    return [...head, h("p.intro", {}, T("ui.expert_text")),
+      h("div.stack", {},
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.thresholds"))),
           h("div.grid", {}, num("upload_min_mb", T("ui.upload_min")), num("upload_factor", T("ui.upload_factor")),
             num("max_targets", T("ui.max_targets")), num("new_target_upload_mb", T("ui.new_target_upload"))),
@@ -667,12 +688,7 @@ const views = {
           h("label.check", {}, h("input", { type: "checkbox", checked: d.values.evidence !== false, onchange: e => save({ values: { evidence: e.target.checked } }) }),
             h("span", {}, T("ui.store_evidence"), h("br"), h("span.small.muted", {}, T("ui.store_evidence_text")))),
           h("label.check", {}, h("input", { type: "checkbox", checked: !!d.values.report_blocked, onchange: e => save({ values: { report_blocked: e.target.checked } }) }),
-            h("span", {}, T("ui.report_blocked"), h("br"), h("span.small.muted", {}, T("ui.report_blocked_text"))))),
-        d.exceptions.length ? h("section.card", {}, h("header", {}, h("h2", {}, T("ui.false_alarms"))), h("ul.rows", {}, d.exceptions.map(x =>
-          h("li.bar", {}, h("span.brk", {}, x), h("button.linkbtn", { onclick: () => act("exception", { remove: x }, T("ui.reported_again")) }, T("ui.report_again")))))) : null,
-        updateNote(s),
-        h("p.small.muted", {}, T("ui.version", { v: s.version, since: when(s.since), packets: nf(s.packets, 0), dns: nf(s.dns, 0) })),
-        h("div.acts", {}, langPicker(), h("button.btn", { onclick: logout }, T("ui.logout"))))];
+            h("span", {}, T("ui.report_blocked"), h("br"), h("span.small.muted", {}, T("ui.report_blocked_text"))))))];
   },
 };
 
