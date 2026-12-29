@@ -175,7 +175,7 @@ Jeder Alarm hat eine von drei Stufen, jeweils mit einem Satz in Alltagssprache i
 | Warnung | Ungewöhnlich, aber oft harmlos. Ein Blick lohnt sich. (Scan, Passwortraten, ungewöhnlicher Upload) |
 | Info | Kein Grund zur Sorge, nur zur Information. (neues Gerät, neues Ziel, Tracker) |
 
-Unter System > Alarme > „Benachrichtigen ab“ stellst du ein, ab welcher Stufe Mails kommen und der Zähler zählt (Standard: Warnung). Alles darunter wird trotzdem aufgezeichnet und steht unter Alarme > Alle.
+Unter System > Alarme und Sperren > „Benachrichtigen ab“ stellst du ein, ab welcher Stufe Mails kommen und der Zähler zählt (Standard: Warnung). Alles darunter wird trotzdem aufgezeichnet und steht unter Alarme > Alle.
 
 ## Vorfälle
 

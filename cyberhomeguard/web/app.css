@@ -189,3 +189,5 @@ ul.levels{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
   table.ev td[colspan]{grid-column:2}
 }
 .devs{margin:4px 0 0}
+.parts{margin-bottom:16px;max-width:100%;overflow-x:auto}
+details.tech{margin-top:16px}details.tech>summary{color:var(--ink);font-weight:600;font-size:1rem}

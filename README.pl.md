@@ -177,7 +177,7 @@ Każdy alarm ma jeden z trzech poziomów, każdy z prostym zdaniem w interfejsie
 | Ostrzeżenie | Nietypowe, ale często nieszkodliwe. Warto rzucić okiem. (skanowanie, zgadywanie haseł, nietypowe wysyłanie) |
 | Info | Nie ma powodu do obaw, tylko dla informacji. (nowe urządzenie, nowy cel, tracker) |
 
-W System > Alarmy > „Powiadamiaj od” ustawiasz, od którego poziomu przychodzą e-maile i liczy licznik (domyślnie: ostrzeżenie). Wszystko poniżej jest nadal zapisywane i widoczne w Alarmy > Wszystkie.
+W System > Alarmy i blokady > „Powiadamiaj od” ustawiasz, od którego poziomu przychodzą e-maile i liczy licznik (domyślnie: ostrzeżenie). Wszystko poniżej jest nadal zapisywane i widoczne w Alarmy > Wszystkie.
 
 ## Incydenty
 

@@ -347,15 +347,18 @@ class Api:
             f["new"] = f["new"] or v["new"]
         return merged
 
+    def _title(self, top, g):
+        title = self.t(f"rule.{top['rule']}.title")
+        if len(g) == 1:
+            return title
+        if len({a["rule"] for a in g}) == 1:
+            return self.t("incident.same", n=len(g), title=title)
+        return self.t("incident.more", title=title, n=len(g) - 1)
+
     def _summary(self, vid, g):
         top = min(g, key=lambda a: (RANK.get(a["level"], 9), a["id"]))
-        rules = {a["rule"] for a in g}
         targets = list(dict.fromkeys(a["domain"] for a in g if a["domain"]))
-        title = self.t(f"rule.{top['rule']}.title")
-        if len(g) > 1:
-            title = self.t("incident.same", n=len(g), title=title) if len(rules) == 1 else \
-                self.t("incident.more", title=title, n=len(g) - 1)
-        return {"id": vid, "title": title, "level": top["level"], "rule": top["rule"], "device_id": top["device_id"],
+        return {"id": vid, "title": self._title(top, g), "level": top["level"], "rule": top["rule"], "device_id": top["device_id"],
                 "device": top["device"], "first": min(a["ts"] for a in g), "last": max(a["last_ts"] for a in g),
                 "alerts": len(g), "count": sum(a["count"] for a in g), "targets": targets[:6], "targets_total": len(targets),
                 "text": self.text(g[0]["text"]) if len(g) == 1 else "", "open": any(a["state"] == "open" for a in g),
@@ -394,7 +397,8 @@ class Api:
                     e["service"] = i18n.label(e["service"], self.lang)
         first = min(a["ts"] for a in alerts)
         last = max(a["last_ts"] for a in alerts)
-        return {"id": vid, "device": dev, "alerts": alerts, "guidance": list(guides.values()),
+        top = min(alerts, key=lambda a: (RANK.get(a["level"], 9), a["id"]))
+        return {"id": vid, "title": self._title(top, alerts), "device": dev, "alerts": alerts, "guidance": list(guides.values()),
                 "note": v["note"], "rating": v["rating"], "first": first, "last": last,
                 "remotes": [self.context(x, dev.get("id")) for x in indicators],
                 "timeline": self.timeline(dev.get("id"), first, last, set(indicators)),

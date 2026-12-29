@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.18
+- Incident page: rating and "Mark all as seen" are at the top, proposals for blocking come first, only three alerts are shown at once, and commands and technical details are folded. The title no longer counts alerts of other rules as the same finding ("14× Known threat").
+- Overview: open alerts are above the volumes.
+- "Don't block" is now also on the card in the list, without opening the incident.
+- System has three parts: Settings, Alerts and blocks, Advanced.
+- The note about missing e-mail leads to the settings instead of a command line.
+
 ## 0.9.17
 Blocking
 - A blocked domain is now blocked for all devices, in every module that can do it at the same time (AdGuard, DNS filter of the FRITZ!Box, own DNS server). Existing blocks per device are converted when updating; the longest one per domain counts. Blocks also reach a module that is switched on later, and are removed from AdGuard when it is switched off.
