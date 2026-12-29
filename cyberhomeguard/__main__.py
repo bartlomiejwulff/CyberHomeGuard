@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 
-from . import __version__, config
+from . import __version__, config, transfer
 from .app import App
 
 COMMANDS = {
@@ -20,6 +20,7 @@ COMMANDS = {
     "check": "check the configuration",
     "config": "edit the configuration, check it and restart (installed command only)",
     "migrate": "take over an installation of Heimwaechter (configuration, database, data)",
+    "release": "release all blocks, before uninstalling",
     "demo": "web interface with made-up data",
     "setup-code": "show the code for the first setup in the browser",
 }
@@ -102,11 +103,20 @@ def main():
             print("The FRITZ!Box was told to stop all captures. Stuck ones are sometimes only freed after "
                   "about 16 minutes or a restart.")
             return 0
+        if a.command == "start" and transfer.apply(cfg["general"]["data_dir"]):
+            logging.info("data of the other installation taken over")
         # "check" names mistakes; everything else runs on, so that they can be corrected in the web interface
         app = App(cfg, tolerant=a.command != "check")
     except (config.ConfigError, ValueError, KeyError, OSError, ImportError) as e:
         print(f"configuration: {e}", file=sys.stderr)
         return 2
+    if a.command == "release":
+        if app.moved:
+            print("Another installation took over, the blocks are kept.")
+            return 0
+        failed = app.policy.set_mode("monitor")
+        print(f"{len(failed)} blocks could not be released." if failed else "No blocks left.")
+        return 1 if failed else 0
     if a.command == "password":
         return set_password(app.store)
     if a.command == "setup-code":

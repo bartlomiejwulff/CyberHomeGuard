@@ -99,6 +99,9 @@ The interface and a mail tell you when there is a new [version](https://github.c
 and show the command for it, e.g. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` in the CyberHomeGuard folder. To look first: `cyberhomeguard demo --port 8091` shows the interface
 with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.
 
+**Moving or removing.** A new installation takes over everything from another one: System > Settings > Moving, or during the
+setup. `sudo ./uninstall.sh` removes CyberHomeGuard and asks whether settings and recordings should go too.
+
 **Coming from Heimwaechter?** `install.sh` finds the old installation and takes over configuration, database,
 password and evidence files. The old installation is stopped but left in place, so you can go back.
 

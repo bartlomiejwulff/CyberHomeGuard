@@ -100,6 +100,9 @@ Gibt es eine neue [Version](https://github.com/bartlomiejwulff/CyberHomeGuard/re
 Mail und zeigen den Befehl dafür, z. B. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` im CyberHomeGuard-Ordner. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
 Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.
 
+**Umziehen oder entfernen.** Eine neue Installation übernimmt alles von einer anderen: System > Einstellungen > Umzug oder
+bei der Einrichtung. `sudo ./uninstall.sh` entfernt CyberHomeGuard und fragt, ob auch Einstellungen und Aufzeichnungen weg sollen.
+
 **Von Heimwächter?** `install.sh` findet die alte Installation und übernimmt Konfiguration, Datenbank, Passwort und
 Belege. Die alte Installation wird angehalten, bleibt aber erhalten, du kannst also zurück. Befehle heißen jetzt
 englisch (`password`, `check`, `stop-captures`), die Konfiguration hat englische Schlüssel und wird automatisch

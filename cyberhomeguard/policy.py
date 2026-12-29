@@ -302,6 +302,8 @@ class Policy:
                 log.warning("%s: own rules could not be removed: %s", name, e)
 
     def tick(self, now):
+        if self.store.get("moved"):
+            return  # the blocks belong to the installation that took over
         for b in self.active():
             if (b["until"] and b["until"] <= now) or b["state"] == "error" or self.mode == MONITOR:
                 self.release(b["id"], TIMEOUT)

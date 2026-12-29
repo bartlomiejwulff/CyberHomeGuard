@@ -2534,6 +2534,101 @@ CREATE TABLE IF NOT EXISTS audit(ts REAL, who TEXT, text TEXT);
 """
 
 
+class Moving(unittest.TestCase):
+    """Taking over the data of another installation, over HTTP as in real life."""
+
+    def install(self, password, **module):
+        from cyberhomeguard.web import Server, hash_password
+        cfg = copy.deepcopy(config.DEFAULTS)
+        cfg["general"].update(data_dir=tempfile.mkdtemp(), report="off", language="de", update_check=False)
+        cfg["web"].update(port=0, listen="127.0.0.1", address="http://old:8090")
+        cfg["module"] = module
+        app = App(cfg)
+        app.restarts = []
+        app.restart_hook = lambda: app.restarts.append(1)
+        app.store.set("password", hash_password(password))
+        srv = Server(app)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return app, f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def setUp(self):
+        with open(os.path.join(tempfile.mkdtemp(), "pw"), "w") as f:
+            f.write("box-geheim")
+        self.old, self.url = self.install("altes-passwort", fritzbox={"host": "10.0.0.1", "user": "u", "password_file": f.name},
+                                          mail={"enabled": False, "server": "m", "from": "a@b", "to": ["x@y", "z@y"]})
+        sim.World(self.old.engine).talk(time.time(), 60, "netflix.com", 1, 1)
+        self.old.engine.flush(time.time() + 10)
+        self.old.store.set("config", {"module.fritzbox.user": "neu"})
+        self.old.cfg = config.apply_overlay(self.old.file_cfg, self.old.store.get("config"))
+        os.makedirs(self.old.data_dir + "/evidence")
+        with open(self.old.data_dir + "/evidence/1.pcap", "w") as f:
+            f.write("x")
+        self.new, self.new_url = self.install("neues-passwort")
+
+    def fails(self, address, password):
+        from cyberhomeguard.transfer import TransferError
+        with self.assertRaises(TransferError) as e:
+            self.new.transfer.fetch(address, password)
+        self.assertEqual([n for n in os.listdir(self.new.data_dir) if n.startswith("transfer")], [])
+        return e.exception.key
+
+    def test_takes_over_everything(self):
+        from cyberhomeguard import transfer
+        self.old.store.set("sessions", {"a": 1})
+        self.new.transfer.fetch(self.url, "altes-passwort")
+        self.assertTrue(self.old.store.get("moved"))
+        self.assertEqual(self.old.restarts, [1])
+        self.assertEqual([n for n in os.listdir(self.old.data_dir) if n.startswith("export")], [])
+        self.new.store.db.close()
+        self.assertTrue(transfer.apply(self.new.data_dir))
+        self.assertFalse(transfer.apply(self.new.data_dir))
+        app = App(self.new.file_cfg)
+        self.assertEqual(app.store.q("SELECT * FROM target"), self.old.store.q("SELECT * FROM target"))
+        self.assertTrue(app.store.q("SELECT * FROM target"))
+        self.assertEqual(app.store.get("password"), self.old.store.get("password"))
+        self.assertIsNone(app.store.get("sessions"))
+        self.assertFalse(app.moved)
+        box = app.cfg["module"]["fritzbox"]
+        self.assertEqual((box["host"], box["user"], box["password"]), ("10.0.0.1", "neu", "box-geheim"))
+        self.assertFalse(app.cfg["module"]["mail"]["enabled"])
+        self.assertEqual(app.cfg["module"]["mail"]["to"], "x@y, z@y")
+        self.assertEqual(app.store.get("config").get("web.address"), None)
+        self.assertEqual(os.listdir(app.data_dir + "/evidence"), ["1.pcap"])
+        self.assertEqual(os.stat(app.store.path).st_mode & 0o777, 0o600)
+
+    def test_nothing_happens_when_it_fails(self):
+        self.assertEqual(self.fails(self.url, "falsch"), "err.transfer_password")
+        self.assertEqual(self.fails("http://127.0.0.1:1", "x"), "err.transfer_unreachable")
+        self.assertEqual(self.fails(self.new_url, "neues-passwort"), "err.transfer_self")
+        with mock.patch("cyberhomeguard.web.__version__", "99.0"):
+            self.assertEqual(self.fails(self.url, "altes-passwort"), "err.transfer_newer")
+        with mock.patch("cyberhomeguard.transfer.pack", lambda app, path: open(path, "wb").close()):
+            with self.assertRaises(Exception):
+                self.new.transfer.fetch(self.url, "altes-passwort")
+        self.assertFalse(self.old.store.get("moved"))
+
+    def test_old_installation_pauses(self):
+        self.old.store.set("moved", True)
+        dev = self.old.store.one("SELECT id FROM device")["id"]
+        self.old.store.x("INSERT INTO block(created,until,device_id,domain,module,state) VALUES(1,2,?,'x.de','adguard','active')", dev)
+        cfg = copy.deepcopy(self.old.file_cfg)
+        cfg["module"]["dns"] = {"listen": []}
+        app = App(cfg)
+        self.assertEqual([m.name for m in app.modules], ["dns"])  # devices may depend on it
+        app.policy.tick(time.time())
+        self.assertEqual(len(app.policy.active()), 1)  # now the business of the other one
+
+    def test_address(self):
+        from cyberhomeguard.transfer import TransferError, base_url
+        for given, want in (("192.168.178.5", "http://192.168.178.5:8090"), (" http://pi:81/#x ", "http://pi:81"),
+                            ("https://chg.example/", "https://chg.example"), ("[fd00::1]", "http://[fd00::1]:8090")):
+            self.assertEqual(base_url(given), want)
+        for bad in ("", "file:///etc/passwd", "a b"):
+            self.assertRaises(TransferError, base_url, bad)
+
+
 class Translations(unittest.TestCase):
     """All three languages must have the same keys and the same placeholders."""
 

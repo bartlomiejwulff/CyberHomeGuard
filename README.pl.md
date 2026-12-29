@@ -102,6 +102,9 @@ O nowej [wersji](https://github.com/bartlomiejwulff/CyberHomeGuard/releases) inf
 polecenie, np. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` w folderze CyberHomeGuard. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
 interfejs z wymyślonymi danymi (hasło: demo). Bez instalacji: `python3 -m cyberhomeguard demo`.
 
+**Przeprowadzka lub usunięcie.** Nowa instalacja przejmuje wszystko z innej: System > Ustawienia > Przeprowadzka albo podczas
+konfiguracji. `sudo ./uninstall.sh` usuwa CyberHomeGuard i pyta, czy usunąć też ustawienia i zapisy.
+
 **Przechodzisz z Heimwächter?** `install.sh` znajduje starą instalację i przejmuje konfigurację, bazę danych, hasło
 i pliki dowodowe. Stara instalacja zostaje zatrzymana, ale nie usunięta, więc możesz do niej wrócić.
 

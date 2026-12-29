@@ -390,6 +390,37 @@ function updateNote(s) {
     h("a", { href: "https://github.com/bartlomiejwulff/CyberHomeGuard/releases", target: "_blank", rel: "noopener noreferrer" }, T("ui.whats_new")));
 }
 
+function movedNote(s) {
+  return s.moved && h("div.notice", {}, T("ui.moved"), " ", h("button.linkbtn", { onclick: async () => {
+    if (!await ask({ title: T("ui.moved_resume"), text: T("ui.moved_resume_text"), ok: T("ui.moved_resume") })) return;
+    try { await waitRestart((await api("resume", {})).run); } catch (e) { toast(e.message); }
+    refresh(true); } }, T("ui.moved_resume")));
+}
+function transferBox() {  // take over the data of another installation
+  const address = h("input", { type: "text", placeholder: "192.168.178.50", spellcheck: "false", autocomplete: "off" });
+  const pw = h("input", { type: "password", autocomplete: "off" }), out = h("p.small.muted", { role: "status" });
+  const btn = h("button.btn", { onclick: async () => {
+    if (!await ask({ title: T("ui.transfer"), text: T("ui.transfer_q"), ok: T("ui.transfer_start") })) return;
+    btn.disabled = true; out.className = "small muted"; out.textContent = T("ui.transfer_running");
+    try {
+      const { run } = await api("transfer", { address: address.value, password: pw.value });
+      for (;;) {
+        await sleep(2000);
+        let now;
+        try { now = await (await fetch("health", { cache: "no-store" })).json(); } catch { continue; }  // starting anew
+        if (now.run !== run) break;
+        const t = await api("transfer");
+        if (t.error) throw new Error(t.error);
+      }
+      S.tab = "overview"; S.step = null; history.replaceState(pos(), "", "#overview");
+      toast(T("ui.transfer_done")); login(true);
+    } catch (e) { if (e.message !== "logged-out") { out.className = "err"; out.textContent = e.message; btn.disabled = false; } }
+  } }, T("ui.transfer_start"));
+  return h("details.cfg", {}, h("summary", {}, T("ui.transfer")), h("p.small.muted", {}, T("ui.transfer_text")),
+    h("label.field", {}, h("span", {}, T("ui.transfer_address")), address),
+    h("label.field", {}, h("span", {}, T("ui.transfer_password")), pw), out, h("div.acts", {}, btn));
+}
+
 function goSystem(part) { S.part = part; go("system"); }
 
 const views = {
@@ -399,8 +430,8 @@ const views = {
     const source = s.modules.some(m => m.name !== "mail" && m.name !== "webhook");
     const stale = s.capture && Date.now() / 1000 - s.last_packet > 120 && Date.now() / 1000 - s.since > 60;
     return [h("div.top", {}, h("h1", {}, T("ui.overview")), rangePicker()), modeBar(),
-      updateNote(s),
-      !source && h("div.notice", {}, T("ui.no_source")),
+      updateNote(s), movedNote(s),
+      !source && !s.moved && h("div.notice", {}, T("ui.no_source")),
       stale && h("div.notice", {}, s.last_packet ? T("ui.no_packets", { when: when(s.last_packet) }) + " " : T("ui.no_packets_yet") + " ",
         s.fault ? s.fault.replace(/[.?]?$/, m => (m || ".") + " ") : "",
         h("button.linkbtn", { onclick: () => goSystem("settings") }, T("ui.check_modules"))),
@@ -606,7 +637,7 @@ const views = {
       const f = cfgFields(sec("fritzbox"), ["module.fritzbox.host", "module.fritzbox.user", "module.fritzbox.password"]);
       body = [h("p.intro", {}, T("ui.setup_fritz_text")), h("ol.small", {}, h("li", {}, T("ui.setup_fritz_1")), h("li", {}, T("ui.setup_fritz_2"))),
         f.rows, out, h("div.acts", {}, h("button.btn", { onclick: resultLine(out, () => fritzCheck(f.values())()) }, T("ui.check_connection")),
-          h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) to("test"); } }, T("ui.save_next")))];
+          h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) to("test"); } }, T("ui.save_next"))), transferBox()];
     } else if (step === "test") {
       const t = c.fritztest;
       body = [h("p.intro", {}, T("ui.setup_test_text")), fritzTestBox(t, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) to("mail"); }),
@@ -644,6 +675,7 @@ const views = {
           m.name === "mail" && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))))) : h("p.empty", {}, T("ui.no_modules"))),
         await settingsCard(),
         s.modules.some(m => m.name === "fritzfilter") && await fritzfilterCard(),
+        h("section.card", {}, h("header", {}, h("h2", {}, T("ui.transfer_title"))), transferBox()),
         updateNote(s),
         h("p.small.muted", {}, T("ui.version", { v: s.version, since: when(s.since), packets: nf(s.packets, 0), dns: nf(s.dns, 0) })),
         h("div.acts", {}, langPicker(), h("button.btn", { onclick: logout }, T("ui.logout"))))];
