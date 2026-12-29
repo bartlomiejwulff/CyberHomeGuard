@@ -133,6 +133,7 @@ Potem wyróżnia się:
 |---|---|
 | Skanowanie | 30 adresów na tym samym porcie lub 20 portów na jednym adresie w ciągu 10 minut i nikt nie odpowiada (bez HTTPS) |
 | Zgadywanie haseł z zewnątrz | 60 przyjętych połączeń z tego samego adresu internetowego na ten sam port w ciągu 10 minut |
+| Podejrzenie residential proxy | kontakt z serwerem znanej sieci proxy albo w dwóch godzinach w ciągu doby urządzenie przekazuje na jeden serwer to, co w tym samym czasie pobiera z co najmniej 20 innych sieci |
 | Nietypowo wiele celów | trzykrotność własnego zwykłego maksimum na godzinę, co najmniej 40 (przed 48 godzinami historii: stały limit) |
 | Nietypowe wysyłanie | na godzinę więcej niż limit wysyłania i trzykrotność maksimum z ostatnich dwóch tygodni |
 | Wysyłanie do nowego celu | 20 MB w ciągu dnia do celu, który urządzenie zna krócej niż tydzień |
@@ -140,7 +141,7 @@ Potem wyróżnia się:
 | Stały rytm, losowe nazwy, tunel DNS | kontakt jak w zegarku, wiele nieudanych zapytań, ukryte dane w nazwach DNS |
 | Ponadto | Telnet lub wysyłanie poczty, nowe cele, omijanie DNS, stałe adresy IP bez DNS |
 
-Skanowanie, zgadywanie haseł, losowe nazwy i tunele DNS dotyczą każdego urządzenia. Reszta dotyczy kategorii urządzeń
+Skanowanie, podejrzenie residential proxy, zgadywanie haseł, losowe nazwy i tunele DNS dotyczą każdego urządzenia. Reszta dotyczy kategorii urządzeń
 wybranych w zakładce System.
 
 **Treść**, tylko dla telewizorów, inteligentnego domu i kamer (do wyboru, nigdy dla „Nieznane”; telefony i komputery

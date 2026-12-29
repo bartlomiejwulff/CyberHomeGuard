@@ -276,8 +276,8 @@ function evLine(e) {
       h("td.r.num.hide-s", {}, e.sent !== undefined ? `↑ ${bytes(e.sent)}` : "", h("br"), e.received !== undefined ? `↓ ${bytes(e.received)}` : "")];
   }
   const KEYS = ["name", "blocked", "ip", "mac", "count", "example", "interval", "port", "service", "target", "bytes", "sent_hour", "previous_max",
-    "finding", "hosts", "ports", "usual", "examples", "sent_today", "first_seen"];
-  const val = (k, v) => typeof v === "boolean" ? T(v ? "ui.yes" : "ui.no") : ["bytes", "sent_hour", "previous_max", "sent_today"].includes(k) ? bytes(v)
+    "finding", "hosts", "ports", "usual", "examples", "sent_today", "first_seen", "fetched", "passed_on"];
+  const val = (k, v) => typeof v === "boolean" ? T(v ? "ui.yes" : "ui.no") : ["bytes", "sent_hour", "previous_max", "sent_today", "fetched", "passed_on"].includes(k) ? bytes(v)
     : ["interval", "hosts", "ports", "usual", "count"].includes(k) ? nf(v, 0) : k === "first_seen" ? when(v) : Array.isArray(v) ? v.join(", ") : label(v);
   const parts = Object.entries(e).filter(([k, v]) => KEYS.includes(k) && v !== null && v !== "").map(([k, v]) => `${T("ev." + k)}: ${val(k, v)}`);
   return [h("td.num", {}, time2(e.time)), h("td.brk", { colspan: 4 }, (e.kind === "look_back" ? T("ui.look_back") : "") + (parts.join(", ") || "–"))];
@@ -304,7 +304,7 @@ function alertItem(a, withDevice = true) {
       open && h("button.btn.stop", { onclick: () => blockDialog(a.device_id, a.device, a.scope_domain ? a.domain : null, a.id) }, T("ui.block_dots")),
       open && h("button.btn", { onclick: () => act("alert", { id: a.id, action: "reject" }, T("ui.not_blocked")) }, T("ui.dont_block")),
       fresh && h("button.btn", { onclick: () => act("alert", { id: a.id, action: "seen" }) }, T("ui.seen")),
-      (a.rule === "threat" || a.rule === "suspicious_ip") && h("button.btn", { onclick: async () => {
+      ["threat", "residential_proxy", "suspicious_ip"].includes(a.rule) && h("button.btn", { onclick: async () => {
         if (await ask({ title: T("ui.false_alarm_q"), text: T("ui.false_alarm_text", { domain: a.domain }), ok: T("ui.dont_report") }))
           act("alert", { id: a.id, action: "exception" }, T("ui.no_longer_reported")); } }, T("ui.false_alarm")),
       a.rule === "strict_list" && h("button.btn", { onclick: async () => {

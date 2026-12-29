@@ -8,7 +8,7 @@ import json
 import threading
 from array import array
 
-from .names import RESOLVER_IPS, is_ip_label
+from .names import PROXY_HOSTS, RESOLVER_IPS, is_ip_label, matches
 
 
 class Source:
@@ -73,8 +73,10 @@ def parse(key, title, kind, lines):
 
 
 class Threats:
-    def __init__(self, store):
+    def __init__(self, store, proxies=()):
         self.store, self.sources, self.lock = store, {}, threading.Lock()
+        self.proxies = PROXY_HOSTS | {p.lower() for p in proxies}
+        self.builtin = parse("proxies", "CyberHomeGuard (proxy servers)", "domains", self.proxies)
         self.ignore, self._cache = set(store.get("exceptions", [])), {}
 
     def replace(self, source):
@@ -87,9 +89,15 @@ class Threats:
         with self.lock:
             self.ignore, self._cache = set(items), {}
 
+    def is_proxy(self, host):
+        return matches(host, self.proxies)
+
+    def ignored(self, name):
+        return matches(name, self.ignore)
+
     def host(self, host):
         """(list, listed name) for a host name, otherwise None."""
-        if not self.sources or not host or is_ip_label(host) or " " in host:
+        if not host or is_ip_label(host) or " " in host:
             return None
         hit = self._cache.get(host, 0)
         if hit == 0:
@@ -98,7 +106,7 @@ class Threats:
             parents = [".".join(parts[i:]) for i in range(len(parts) - 1)]  # without the bare top-level domain
             if not any(p in self.ignore for p in parents):
                 for p in parents:
-                    src = next((s for s in self.sources.values() if s.has_domain(p)), None)
+                    src = next((s for s in (self.builtin, *self.sources.values()) if s.has_domain(p)), None)
                     if src:
                         label = src.labels.get(p)
                         hit = (src.title + (f" ({label})" if label else ""), p)

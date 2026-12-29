@@ -29,11 +29,12 @@ class App:
         self.cfg, self.lang = cfg, g.get("language", "en")
         self.restart_hook = None  # tests and the demo replace the restart
         self.nets = LocalNets(cfg["network"]["local_nets"])
-        self.policy, self.threats = Policy(self.store), Threats(self.store)
+        self.policy, self.threats = Policy(self.store), Threats(self.store, cfg["detection"]["proxies"])
         self.asn = None
         self.rules = Rules(self.store, self.policy, cfg["detection"]["trackers"])
         self.registry = Registry(self.store, self.nets, g["learn_days"], self.rules.new_device)
         self.rules.cut_off = self.registry.cut_off
+        self.rules.is_proxy, self.rules.ignored = self.threats.is_proxy, self.threats.ignored
         self.engine = Engine(self.store, self.registry, self.nets, self.rules, self.threats)
         self.engine.store_dir = self.data_dir
         self.modules, self.stopping, self._dom = [], threading.Event(), (0, {})

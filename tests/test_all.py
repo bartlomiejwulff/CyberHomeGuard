@@ -791,6 +791,69 @@ class BehaviourAnalysis(unittest.TestCase):
         a = self.app.store.one("SELECT * FROM alert WHERE rule='many_targets'")
         self.assertIn("sonst höchstens 5", de(a["text"]))
 
+    def relay(self, start, last=60, server="proxy.example.net", own=0, share=1.0):
+        """An hour of a hijacked device: fetches from many targets, passes everything on to one server."""
+        import random
+        r = random.Random(int(start))
+        for i in range(30):
+            ts = start + i * 120
+            for j in range(3):
+                got = r.lognormvariate(0, 1) * .2
+                self.w.talk(ts, last, f"shop{i}x{j}.example{i * 3 + j}.org", got, got * .05)
+                self.w.talk(ts, last, server, got * .05, got * share)
+            if own:
+                self.w.talk(ts, last, "netflix.com", own, .1)
+            self.e.flush(ts + 20)
+
+    def test_proxy_passes_on_foreign_traffic(self):
+        self.w.talk(self.ts, 60, "netflix.com", 0, 0)
+        self.flush()
+        start = (self.ts // 3600 + 1) * 3600
+        self.relay(start, own=30)
+        self.e.flush(start + 3610)
+        self.assertEqual(self.alerts("residential_proxy"), [])  # one hour can be chance
+        self.relay(start + 3600, own=30)
+        self.e.flush(start + 7210)
+        self.assertEqual(self.alerts("residential_proxy"), [("residential_proxy", "proxy.example.net")])
+        a = self.app.store.one("SELECT * FROM alert WHERE rule='residential_proxy'")  # still in the learning phase
+        self.assertEqual(a["level"], "critical")
+        self.assertIn("aus 90 verschiedenen Netzen", de(a["text"]))
+        self.assertIn("an proxy.example.net weitergegeben", de(a["text"]))
+
+    def test_no_proxy_without_passing_on(self):
+        start = (self.ts // 3600 + 1) * 3600
+        for h in range(3):
+            self.relay(start + h * 3600, share=.05)  # many targets, but nothing is passed on
+            self.relay(start + h * 3600, last=10, share=6)  # a backup next to it: far more than was fetched
+        self.e.flush(start + 3 * 3600 + 10)
+        self.assertEqual(self.alerts("residential_proxy"), [])
+
+    def test_proxy_false_alarm_for_own_vpn_exit(self):
+        self.app.threats.set_ignore({"proxy.example.net"})
+        start = (self.ts // 3600 + 1) * 3600
+        for h in range(2):
+            self.relay(start + h * 3600)
+        self.e.flush(start + 7210)
+        self.assertEqual(self.alerts("residential_proxy"), [])
+
+    def test_proxy_server_from_list(self):
+        self.app.threats.replace(parse("a", "A", "domains", ["packetsdk.net", "evil.example"]))
+        self.w.talk(self.ts, 60, "x7.api-seed.packetsdk.net", 0, 0)  # on both lists: only the clearer finding
+        self.w.talk(self.ts, 60, "brightdata.com", 0, 0)  # only the website
+        self.w.talk(self.ts, 10, "evil.example", 0, 0)
+        self.flush()
+        self.assertEqual(self.alerts("residential_proxy", "threat"),
+                         [("residential_proxy", "x7.api-seed.packetsdk.net"), ("threat", "evil.example")])
+        self.app.threats.set_ignore({"packetsdk.net"})
+        self.assertIsNone(self.app.threats.host("x7.api-seed.packetsdk.net"))
+
+    def test_proxy_lookup_blocked_by_filter(self):
+        self.e.on_dns(self.ts, "192.168.178.60", "client.earnapp.com", ["0.0.0.0"])
+        self.w.talk(self.ts, 60, "netflix.com", 0, 0)
+        self.flush()
+        self.assertEqual(self.alerts("residential_proxy", "threat"), [])
+        self.assertEqual(self.app.store.one("SELECT domain FROM blocked_hit")["domain"], "client.earnapp.com")
+
     def test_new_port(self):
         self.w.talk(self.ts, 60, "hersteller.example.com", 0, 0, port=8883)
         self.flush()

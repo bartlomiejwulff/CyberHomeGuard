@@ -129,6 +129,7 @@ that, these stand out:
 |---|---|
 | Scan | 30 addresses on the same port, or 20 ports on one address, within 10 minutes, and nobody answers (HTTPS excluded) |
 | Password guessing | 60 accepted connections from the same internet address to the same port within 10 minutes |
+| Suspected residential proxy | contact with a server of a known proxy network, or in two hours within a day the device passes on to one server what it fetches from at least 20 other networks at the same time |
 | Many targets | three times the device's own usual maximum per hour, at least 40 (before 48 hours of history: the fixed limit) |
 | Upload | more per hour than the upload limit and three times the maximum of the last two weeks |
 | Upload to a new target | 20 MB in a day to a target the device only knows for less than a week |
@@ -136,7 +137,7 @@ that, these stand out:
 | Fixed rhythm, random names, DNS tunnel | contact like a clock, many failed lookups, hidden data in DNS names |
 | Also | Telnet or mail sending, new targets, DNS bypass, fixed IPs without DNS |
 
-Scans, password guessing, random names and DNS tunnels count for every device. The rest applies to the device
+Scans, suspected residential proxies, password guessing, random names and DNS tunnels count for every device. The rest applies to the device
 categories chosen under System.
 
 **Content**, only for TVs, smart home and cameras (selectable, never for “unknown”; phones and computers need the
@@ -159,7 +160,7 @@ Every alert has one of three levels, each with a plain sentence in the interface
 
 | Level | Meaning |
 |---|---|
-| Critical | Probably a real problem. Please act now. (known threat, malware pattern) |
+| Critical | Probably a real problem. Please act now. (known threat, suspected residential proxy, malware pattern) |
 | Warning | Unusual, but often harmless. Worth a look. (scan, password guessing, unusual upload) |
 | Info | No reason to worry, just for your information. (new device, new target, tracker) |
 

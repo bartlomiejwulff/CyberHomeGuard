@@ -74,5 +74,31 @@ TRACKERS = {
     "appsflyer.com", "ad.lgappstv.com", "info.lgsmartad.com",
 }
 
+# Servers that devices only talk to when they take part in a residential proxy network: SDKs hidden in apps and boxes, and
+# apps that sell or share the connection. Websites of the providers are left out on purpose, visiting one is harmless.
+# Sources: Google Threat Intelligence on IPIDEA (January 2026), github.com/Flo5k5/proxyware-blocklist (MIT),
+# arxiv.org/abs/2612.07426. Can be extended in the configuration.
+PROXY_HOSTS = {
+    # IPIDEA: Packet, Castar, Hex and Earn SDK
+    "packetsdk.io", "packetsdk.net", "packetsdk.xyz", "castarsdk.com", "hexsdk.com", "earnsdk.io", "holadns.com",
+    "martianinc.co", "okamiboss.com", "willmam.com", "v46wd6uramzkmeeo.in", "6b86b273ff34fce1.online",
+    "0aa0cf0637d66c0d.com", "aa86a52a98162b7d.com", "442fe7151fb1e9b5.com", "bdrv7wlbszfotkqf.uk",
+    "8f00b204e9800998.com", "a7b37115ce3cc2eb.com", "00857cca77b615c369f48ead5f8eb7f3.com",
+    "31d58c226fc5a0aa976e13ca9ecebcc8.com", "8b21a945159f23b740c836eb50953818.com",
+    "cfe47df26c8eaf0a7c136b50c703e173.com", "af4760df2c08896a9638e26e7dd20aae.com",
+    "a8d3b9e1f5c7024d6e0b7a2c9f1d83e5.com", "b5e9a2d7f4c8e3b1a0d6f2e9c5b8a7d.com",
+    "e4f8c1b9a2d7e3f6c0b5a8d9e2f1c4d.com", "3k7m1n9p4q2r6s8t0v5w2x4y6z8u9.com", "7x2k9n4p1q0r5s8t3v6w0y2z4u7b9.com",
+    # Bright Data (formerly Luminati), EarnApp, Hola
+    "brdtnet.com", "brd-cdn.com", "bright-sdk.com", "lum-sdk.io", "clientsdk.luminatinet.com",
+    "clientsdk.luminati-china.io", "client.earnapp.com", "perr.h-cdn.com", "perr.l-agent.me", "perr.l-err.biz",
+    "client.hola.org", "client.holax.io", "client.hola-vpn.com", "client.holabrowser.com", "client.holafreevpn.com",
+    "client.holavpn.net", "client.holavpnandroid.com", "client.holavpnextension.com", "client.holavpninstaller.com",
+    "client.holavpnrussia.com", "client.holavpnworld.com",
+    # Honeygain, Massive, Peer2Profit, EarnFM, Grass, ProxyRack, NetNut
+    "api.honeygain.com", "reporting.honeygain.com", "geo-network.joinmassive.com", "network.joinmassive.com",
+    "api.peer2profit.global", "check.peer2profit.site", "updates.peer2profit.app", "api.earn.fm", "director.grass.io",
+    "peer.proxyrack.com", "ss.netnut.io",
+}
+
 # Device categories; their names are in the translations (category.<key>)
 CATEGORIES = ("tv", "iot", "camera", "computer", "phone", "server", "network", "unknown")
