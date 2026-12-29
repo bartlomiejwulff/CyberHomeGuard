@@ -41,7 +41,7 @@ enabled = true
 threatfox_key = ""         # free at auth.abuse.ch, adds C2 servers
 asn = true                 # network operator and country for IPs (iptoasn.com, about 7 MB a day)
 
-[module.adguard]           # reads the query log, can block domains per device
+[module.adguard]           # reads the query log, can block domains for all devices
 enabled = false
 url = "http://192.168.178.53"
 user = ""
@@ -52,7 +52,7 @@ enabled = false            # the list is set up once in the box, see System > FR
 hagezi_pro = false         # adds the complete list HaGeZi Pro (ads, tracking; about 240,000 domains, 5 MB)
 add_detected = false       # adds listed threats that a device contacted, without asking. Both only in action mode
 
-[module.dns]               # own DNS server if you do not use AdGuard; can block domains per device
+[module.dns]               # own DNS server if you do not use AdGuard; can block domains for all devices
 enabled = false
 listen = ["0.0.0.0"]
 upstream = ["192.168.178.1"]

@@ -54,7 +54,8 @@ def shown(values):
     return [lvl for lvl in LEVELS if RANK[lvl] <= limit]
 DEFAULTS = {"categories": ["tv", "iot", "camera", "unknown"], "upload_min_mb": 50, "upload_factor": 3,
             "max_targets": 150, "evidence": True, "report_blocked": False, "content_categories": ["tv", "iot", "camera"],
-            "block_minutes": 60, "new_target_upload_mb": 20, "notify_from": "warning"}
+            "block_minutes": 60, "new_target_upload_mb": 20, "notify_from": "warning",
+            "device_block": False}
 BLOCKED_PER_DAY, BLOCKED_DOMAINS = 30, 3  # from here on, blocked attempts by a watched device are worth a notice
 # Normal behaviour: a device's own usual number of addresses per hour counts once it has this many hours of history.
 # From then on an alert comes at TARGET_FACTOR times its usual maximum, but not below TARGET_FLOOR.
@@ -317,7 +318,7 @@ class Rules:
                 self._upload_new_target(d, now, val, rules)
 
     def _event(self, d, e, known, watched, dns_ok, now, rules):
-        if e.src == "blocked":
+        if e.src in ("blocked", "unanswered"):  # no contact; somebody on the internet knocks on every address
             return
         base, raised, ev = base_domain(e.host), False, event_detail(e)
         if watched and e.remote and not e.inbound and (

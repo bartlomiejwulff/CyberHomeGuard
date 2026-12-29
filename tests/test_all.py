@@ -78,6 +78,7 @@ class Fake:
 
 def with_fake(app, **kw):
     f = Fake(**kw)
+    app.policy.set_device_block(True)
     app.modules.append(f)
     return f
 
@@ -1262,10 +1263,14 @@ class Modes(unittest.TestCase):
     def test_protected_and_brake(self):
         p = self.app.policy
         p.set_mode("action")
-        self.app.store.set("rules", {"tracker": {"action": "block"}})
+        self.app.store.set("rules", {"tracker": {"action": "block"}, "upload": {"action": "block"}})
         self.app.store.x("UPDATE device SET protected=1")
-        self.track(T0 + 60)
+        dev = self.app.store.one("SELECT * FROM device")
+        self.app.rules._alert("upload", dev, None, "x", T0 + 60)
         self.assertEqual((self.alert()["state"], p.jobs.qsize()), ("new", 0))
+        with self.assertRaises(PolicyError):
+            p.block(self.dev, None, 5, "ui")
+        p.block(self.dev, "ads.example", 5, "ui")  # a domain is not the device
         self.app.store.x("UPDATE device SET protected=0")
         for i in range(8):
             self.w.talk(T0 + 100 + i, 60, f"{'abcdefgh'[i]}.samsungacr.com", 1, 1)
@@ -1282,6 +1287,71 @@ class Modes(unittest.TestCase):
         self.fake.fail = False
         p.tick(time.time())
         self.assertEqual(p.active(), [])
+
+
+    def test_domains_are_blocked_for_everybody_and_in_every_module(self):
+        p, second = self.app.policy, with_fake(self.app)
+        second.name = "second"
+        p.set_mode("action")
+        self.app.store.x("INSERT INTO device(id,key,ip4,category,first_seen,last_seen,learn_until) VALUES(99,'k','192.168.178.99','tv',0,0,0)")
+        bid = p.block(self.dev, "ads.example", 60, "ui")
+        self.assertEqual((len(self.fake.calls), len(second.calls)), (1, 1))
+        self.assertTrue(p.is_blocked(99, "ads.example"))
+        self.fake.block_domain = mock.Mock(side_effect=OSError("weg"))
+        p.block(99, "b.example", 60, "ui")  # one of two is enough
+        self.assertEqual(p.domains(), {"ads.example", "b.example"})
+        self.assertFalse(p.release(bid))  # still blocked in one of them: stays and is retried
+        del self.fake.block_domain
+        self.assertTrue(p.release(bid))
+        self.app.modules.clear()  # all modules switched off: nothing is left that blocks
+        p.set_mode("monitor")
+        self.assertEqual(p.active(), [])
+
+    def test_only_list_based_rules_block_a_domain_by_themselves(self):
+        self.app.policy.set_mode("action")
+        self.app.store.set("rules", {"strict_list": {"action": "block"}})
+        dev = self.app.store.one("SELECT * FROM device")
+        self.app.rules._alert("strict_list", dev, "bank.example", "x", T0 + 60)
+        self.assertEqual((self.alert()["state"], self.app.policy.jobs.qsize()), ("open", 0))
+
+    def test_switch_for_whole_devices(self):
+        p, dev = self.app.policy, self.app.store.one("SELECT * FROM device")
+        p.set_mode("action")
+        bid = p.block(self.dev, None, None, "ui")
+        p.set_device_block(False)
+        self.assertEqual(len(p.active()), 1)  # a block from before stays
+        self.assertTrue(p.release(bid))
+        self.assertIsNone(p.blocker(None))
+        with self.assertRaises(PolicyError):
+            p.block(self.dev, None, None, "ui")
+        self.app.rules._alert("malware_pattern", dev, None, "x", T0 + 60)
+        self.assertEqual(self.alert()["state"], "new")
+        self.assertIn("ausgeschaltet", de(self.alert()["note"]))
+        p.set_device_block(True)
+        self.assertEqual(self.alert()["state"], "open")
+        p.set_device_block(False)
+        self.assertEqual(self.alert()["state"], "new")
+
+    def test_second_proposal_for_the_same_target(self):
+        p, dev = self.app.policy, self.app.store.one("SELECT * FROM device")
+        p.set_mode("action")
+        ids = []
+        for rule in ("threat", "tracker"):
+            self.app.rules._alert(rule, dev, "x.example", "x", T0 + 60)
+            ids.append(self.alert()["id"])
+        p.decide(ids[0], True, 5)
+        p.decide(ids[1], True, 60)
+        self.assertEqual(self.alert()["state"], "blocked")
+        [b] = p.active()
+        self.assertGreater(b["until"], time.time() + 3000)  # the longer one counts
+
+    def test_blocks_per_device_from_before(self):
+        from cyberhomeguard.policy import Policy
+        for dev, until in ((1, 100), (2, None), (3, 200)):
+            self.app.store.x("INSERT INTO block(created,until,device_id,domain,module,ip,origin,reason,state) "
+                             "VALUES(0,?,?,'a.example','adguard','','ui','','active')", until, dev)
+        [b] = Policy(self.app.store).active()
+        self.assertEqual((b["device_id"], b["until"]), (2, None))
 
 
 class FritzBox(unittest.TestCase):
@@ -1332,6 +1402,7 @@ class FritzBox(unittest.TestCase):
         # the host list says which devices have no internet in the box
         self.assertEqual((app.registry.cut_off(dev), app.registry.cut_off({"key": "02:00:00:00:01:0a"})), (False, True))
         app.policy.set_mode("action")
+        app.policy.set_device_block(True)
         bid = app.policy.block(dev["id"], None, 10, "ui")
         self.assertEqual(self.srv.disallow, {"192.168.178.60": "1"})
         app.policy.release(bid)
@@ -1677,6 +1748,11 @@ class Setup(unittest.TestCase):
         port = self.fritz.server_address[1]
         values = {"module.fritzbox.host": f"127.0.0.1:{port}", "module.fritzbox.user": "u",
                   "module.fritzbox.password": "geheim€ä", "module.mail.enabled": True, "module.mail.port": 465}
+        # incomplete: refused, otherwise the service would not come up again
+        self.assertEqual(self.req("/api/config", {"values": values})[0], 400)
+        self.assertEqual(self.req("/api/config", {"values": {"module.adguard.enabled": True, "module.adguard.url": "adguard"}})[0], 400)
+        self.assertEqual(self.app.store.get("config"), {"general.language": "de"})
+        values.update({"module.mail.server": "mail.example.org", "module.mail.from": "a@example.org", "module.mail.to": "b@example.org"})
         self.assertEqual(self.req("/api/config", {"values": values}), (200, {"restart": True}))
         self.assertEqual(self.restarts, [1])
         cfg = self.req("/api/config")[1]
@@ -1817,16 +1893,16 @@ class FritzFilterList(unittest.TestCase):
         self.assertIs(p.blocker("x.de"), self.ff)
         p.set_mode("action", UI_WHO)
         p.block(devs["Samsung-TV"], "c2.demo-botnet.example", 60, UI_WHO)
-        p.block(devs["ESP-Sensor"], "c2.demo-botnet.example", 60, UI_WHO)
+        with self.assertRaises(PolicyError):  # blocked for everybody already
+            p.block(devs["ESP-Sensor"], "c2.demo-botnet.example", 60, UI_WHO)
         p.block(devs["ESP-Sensor"], "log.unknown-service.cn", 60, UI_WHO)
         token = self.app.store.get("fritzfilter_token")
         self.assertEqual(self.get(f"/blocklist/{token}.txt"),
                          (200, "blocked.cyberhomeguard.invalid\nc2.demo-botnet.example\nlog.unknown-service.cn\n"))
         self.assertEqual(self.app.store.get("fritzfilter_fetched")["ip"], "127.0.0.1")
         self.assertEqual(self.get("/blocklist/falsch-falsch-falsch.txt")[0], 404)
-        tv = next(b["id"] for b in p.active() if b["device_id"] == devs["Samsung-TV"])
-        p.release(tv)  # the sensor still has it blocked
-        self.assertEqual(self.ff.domains(), ["c2.demo-botnet.example", "log.unknown-service.cn"])
+        p.release(next(b["id"] for b in p.active() if b["device_id"] == devs["Samsung-TV"]))
+        self.assertEqual(self.ff.domains(), ["log.unknown-service.cn"])
         p.set_mode("monitor", UI_WHO)  # releases everything
         self.assertEqual(self.ff.domains(), [])
 
@@ -1876,9 +1952,7 @@ class FritzFilterList(unittest.TestCase):
         self.app.threats.set_ignore({"bad.example"})  # false alarm
         self.assertEqual(self.ff.own(), [])
         self.app.store.x("UPDATE device SET protected=1 WHERE id=?", devs["ESP-Sensor"])
-        contact("ESP-Sensor", "worse.example")
-        self.assertEqual(self.ff.own(), [])
-        self.app.store.x("UPDATE device SET protected=0")
+        contact("ESP-Sensor", "worse.example")  # "never block internet" is about the device, not about domains
         self.assertEqual(self.ff.own(), ["worse.example"])
         p.set_mode("monitor", UI_WHO)
         self.assertEqual(self.ff.own(), [])
@@ -1942,7 +2016,7 @@ class Others(unittest.TestCase):
         self.assertEqual(app.store.one("SELECT blocked FROM target")["blocked"], 1)
         app.policy.set_mode("action")
         bid = app.policy.block(1, "ads.example.com", None, "ui")
-        self.assertEqual(srv.rules[-1], "||ads.example.com^$client='192.168.178.60'")
+        self.assertEqual(srv.rules[-1], "||ads.example.com^")
         app.policy.release(bid)
         self.assertEqual(srv.rules, ["||meins.de^"])
         m.stop()
@@ -1981,26 +2055,143 @@ class Others(unittest.TestCase):
         m.start()
         wait(lambda: m.ready)
         app.policy.set_mode("action")
-        tv = app.policy.block(devs["Samsung-TV"], "rtb-config.samsungads.com", None, "ui")
-        self.assertEqual(srv.rules[-1], "||rtb-config.samsungads.com^$client='192.168.178.60'")  # not known yet
+        bid = app.policy.block(devs["Samsung-TV"], "rtb-config.samsungads.com", None, "ui")
+        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])
         srv.log = log  # now the log shows: everything comes from the box
-        wait(lambda: m.forwarded)  # set only once the rules are rewritten
-        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # rewritten so it applies
-        self.assertIn("für alle Geräte", de_ref(m.status))
+        wait(lambda: m.forwarded)
+        self.assertIn("rtb-config.samsungads.com", app.engine.filtered)  # who asked is unknown, but it was blocked
+        self.assertIn("leitet DNS weiter", de_ref(m.status))
         n = app.engine.stats["dns"]
         srv.log = [dict(r, time=r["time"].replace("07:29", "07:31")) for r in log] + log
         time.sleep(.3)
         self.assertEqual(app.engine.stats["dns"], n)  # the box asks for the house: the capture sees who asked the box
-        sensor = app.policy.block(devs["ESP-Sensor"], "rtb-config.samsungads.com", None, "ui")
-        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # one rule for both
-        app.policy.release(tv)
-        self.assertEqual(srv.rules, ["||meins.de^", MARK, "||rtb-config.samsungads.com^"])  # the sensor still has it
-        app.policy.release(sensor)
+        app.policy.release(bid)
         self.assertEqual(srv.rules, ["||meins.de^"])
-        # what the interface says about a proposal: for all devices
-        self.assertIn("für alle Geräte", de_ref(ref("what.domain_all", domain="x.de")))
-        self.assertFalse(app.policy.blocker("x.de").per_device)
         m.stop()
+
+    def test_adguard_takes_over_the_blocks_from_the_database(self):
+        old = "||a.example^$client='192.168.178.60'"
+        srv = mocks.serve(mocks.AdGuard, rules=["||meins.de^", MARK, old], log=[],
+                          dns={"blocking_mode": "custom_ip", "blocking_ipv4": "93.0.0.9", "blocking_ipv6": "2003::9"})
+        app = make({"adguard": {"url": f"http://127.0.0.1:{srv.server_address[1]}", "interval_s": 0.05}})
+        app.store.set("adguard_rules", {"1|a.example": old})
+        app.store.set("mode", "action")
+        for dom in ("a.example", "b.example"):  # b: blocked elsewhere before AdGuard was added
+            app.store.x("INSERT INTO block(created,device_id,domain,module,ip,origin,reason,state) "
+                        "VALUES(0,1,?,'adguard','','ui','','active')", dom)
+        m = app.modules[0]
+        m.start()
+        want = ["||meins.de^", MARK, "||a.example^", MARK, "||b.example^"]
+        wait(lambda: srv.rules == want)
+        self.assertLess({"93.0.0.9", "2003::9", "0.0.0.0"}, app.engine.sinkholes)
+        app.policy.leaving("adguard")  # switched off in the settings
+        time.sleep(.2)
+        self.assertEqual(srv.rules, ["||meins.de^"])
+        m.stop()
+
+    def test_every_blocking_mode_counts_as_blocked(self):
+        app, dev = make(), "192.168.178.60"
+        sim.World(app.engine).talk(T0, 60, "netflix.com", 0, 0)
+        app.engine.sinkholes = app.engine.sinkholes | {"93.0.0.9"}
+        app.threats.replace(parse("t", "T", "domains", [f"evil{i}.example" for i in range(5)]))
+        for i, (ips, rcode) in enumerate(((["0.0.0.0"], 0), ([], 3), ([], 5), (["93.0.0.9"], 0), (["192.168.178.2"], 0))):
+            app.engine.on_dns(T0 + 1, dev, f"evil{i}.example", ips, rcode=rcode)
+        app.engine.flush(T0 + 100)
+        self.assertIsNone(app.store.one("SELECT * FROM alert WHERE rule='threat'"))
+
+    def test_nxdomain_from_a_filter_is_no_malware(self):
+        import random
+        rnd = random.Random(3)
+        names = ["".join(rnd.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(14)) + ".example" for _ in range(80)]
+        for said in (True, False):
+            app = make()
+            sim.World(app.engine).talk(T0, 60, "netflix.com", 0, 0)
+            app.engine.flush(T0 + 10)
+            app.engine.filter_said(T0, "other.example")
+            for n in names:
+                app.engine.on_dns(T0 + 20, "192.168.178.60", n, [], rcode=3)
+            app.engine.flush(T0 + 30)  # the log of the filter is not there yet: nothing is decided
+            self.assertIsNone(app.store.one("SELECT * FROM alert WHERE rule='random_names'"))
+            if said:
+                for n in names:
+                    app.engine.filter_said(T0 + 20, n.upper())
+            app.engine.flush(T0 + 100)
+            self.assertEqual(bool(app.store.one("SELECT * FROM alert WHERE rule='random_names'")), not said)
+
+    def test_away_device_does_not_keep_its_address(self):
+        app = make()
+        old = {"ip": "192.168.178.60", "mac": "02:00:00:00:09:09", "name": "Alt", "active": False}
+        new = {"ip": "192.168.178.60", "mac": "02:00:00:00:01:3c", "name": "Neu", "active": True}
+        for hosts in ([old, new], [new, old]):
+            app.registry.update_hosts(hosts)
+            self.assertEqual(app.registry.arp["192.168.178.60"], "02:00:00:00:01:3c")
+
+    def test_accepted_contact_beats_later_unanswered_one(self):
+        e = make().engine
+        e._hit("192.168.178.60", "ip", "45.1.1.1", ("L", "x"), 22, None, way="in", ev={"time": 1})
+        e._hit("192.168.178.60", "ip", "45.1.1.1", ("L", "x"), 22, None, way="in-unanswered", ev={"time": 2})
+        self.assertEqual([h[4] for h in e.hits.values()], ["in"])
+
+    def test_waiting_alerts_survive_a_restart(self):
+        srv = mocks.Smtp()
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        mail = {"mail": {"server": "127.0.0.1", "port": srv.server_address[1], "encryption": "none", "batch_s": 0,
+                         "from": "a@example.org", "to": ["b@example.org"]}}
+        app = make(mail)
+        alert = {"level": "critical", "title": "T", "device": "TV", "text": "x", "time": "", "note": ""}
+        app.modules[0].alert(alert)  # and now the settings are saved
+        again = make()
+        again.store.set("mail_queue", app.store.get("mail_queue"))
+        from cyberhomeguard.module import load
+        m = load("mail", mail["mail"], again)
+        m.start()
+        wait(lambda: srv.mails)
+        wait(lambda: not again.store.get("mail_queue"))
+        m.stop()
+        srv.shutdown()
+
+    def test_webhook_tries_again(self):
+        from cyberhomeguard.module import webhook
+        app, fail, got = make({"webhook": {"url": "http://127.0.0.1:9"}}), [1], []
+
+        def post(self, job):
+            if fail:
+                raise OSError("weg")
+            got.append(job["title"])
+        with mock.patch.object(webhook.Webhook, "_post", post):
+            m = app.modules[0]
+            m.alert({"title": "T"})
+            t = threading.Thread(target=lambda: self.assertRaises(OSError, m.run))
+            t.start()
+            t.join(5)
+            self.assertEqual(len(app.store.get("webhook_queue")), 1)
+            fail.clear()
+            threading.Thread(target=m.run, daemon=True).start()
+            wait(lambda: got == ["T"])
+            m.stop()
+
+    def test_next_critical_alert_is_mailed_again(self):
+        app = make()
+        f = with_fake(app)
+        sent = f.sent = []
+        f.alert = lambda a: sent.append(a["id"])
+        sim.World(app.engine).talk(T0, 60, "netflix.com", 0, 0)
+        app.engine.flush(T0 + 10)
+        dev = app.store.one("SELECT * FROM device")
+        for host, ts in (("a.example", T0), ("b.example", T0 + 60), ("c.example", T0 + 5 * 86400)):
+            app.rules._alert("threat", dev, host, "x", ts)
+        self.assertEqual(sent, [1, 3])  # the second belongs to the first, days later it is news
+
+    def test_incomplete_module_does_not_stop_the_service(self):
+        cfg = make().file_cfg
+        cfg["module"] = {"mail": {}, "adguard": {"url": "http://[abc"}, "webhook": {}}
+        with self.assertRaises((ValueError, KeyError)):
+            App(copy.deepcopy(cfg), ":memory:")
+        app = App(copy.deepcopy(cfg), ":memory:", tolerant=True)
+        for m in app.modules:
+            m.start()
+        self.assertEqual({m.name for m in app.modules if not m.ready}, {"mail", "adguard", "webhook"})
+        self.assertIn("server", de_ref(app.modules[0].status))
 
     def test_dns_server(self):
         up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2220,6 +2411,10 @@ class Web(unittest.TestCase):
         self.assertEqual(self.req("/api/block", {"id": 1})[0], 409)  # Monitor
         self.assertEqual(self.req("/api/mode", {"mode": "action"})[0], 200)
         self.assertEqual(self.req("/api/block", {"id": 1, "minutes": -5})[0], 400)
+        self.app.policy.set_device_block(False)  # as after the installation
+        self.assertEqual(self.req("/api/block", {"id": 1, "minutes": 5})[0], 409)  # own switch, off by default
+        self.assertFalse(self.req("/api/status")[1]["device_blockable"])
+        self.assertEqual(self.req("/api/settings", {"values": {"device_block": True}})[0], 200)
         self.assertEqual(self.req("/api/block", {"id": 1, "minutes": 5})[0], 200)
         self.assertEqual(self.req("/api/release", {"all": True})[0], 200)
         self.assertEqual(self.req("/api/settings", {"rules": {"tracker": {"action": "block"}}, "values": {"upload_min_mb": 80}})[0], 200)
@@ -2233,6 +2428,9 @@ class Web(unittest.TestCase):
         inc = self.req(f"/api/incident?id={v['id']}")[1]
         self.assertEqual(inc["remotes"][0]["list"], "Domains")
         self.assertTrue(inc["guidance"][0]["steps"])
+        self.assertEqual(inc["alerts"][0]["state"], "open")
+        self.req("/api/incident", {"id": v["id"], "rating": "harmless"})  # answers the proposal, too
+        self.assertEqual(self.req(f"/api/incident?id={v['id']}")[1]["alerts"][0]["state"], "done")
         self.assertEqual(self.req("/api/incident", {"id": v["id"], "note": "war ich", "rating": "harmless"})[0], 200)
         self.assertEqual(self.req(f"/api/incident?id={v['id']}")[1]["note"], "war ich")
         self.assertEqual(self.req("/api/incident", {"id": v["id"], "rating": "quatsch"})[0], 400)

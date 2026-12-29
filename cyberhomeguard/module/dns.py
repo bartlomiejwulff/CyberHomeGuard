@@ -1,4 +1,4 @@
-"""Own small DNS server: sees every lookup per device and can block domains, without AdGuard.
+"""Own small DNS server: sees every lookup per device and can block domains for all, without AdGuard.
 
 It forwards queries unchanged and only keeps block lists. In monitor mode nothing is blocked,
 not even by a block list; hits are only counted then.
@@ -99,11 +99,8 @@ class DnsServer(Module):
     def block_domain(self, dev, domain, on):
         pass  # blocks are in the database and checked per query below
 
-    def _blocked(self, client, name):
-        if matches(name, self.lists):
-            return True
-        dev = self.app.registry.by_ip.get(client)
-        return bool(dev) and matches(name, self.app.domain_blocks().get(dev, ()))
+    def _blocked(self, name):
+        return matches(name, self.lists) or matches(name, self.app.domain_blocks())
 
     def answer(self, query, client, tcp=False):
         q = parse_dns(query)
@@ -111,7 +108,7 @@ class DnsServer(Module):
                 socket.AF_INET6 if ":" in client else socket.AF_INET, client)) == "x":
             return None  # no open resolver
         action = self.app.policy.mode == "action"
-        hit = self._blocked(client, q["name"])
+        hit = self._blocked(q["name"])
         # signal to Firefox not to use its own DNS-over-HTTPS
         if action and (hit or q["name"] == "use-application-dns.net"):
             self.app.engine.on_dns(time.time(), client, q["name"], [], blocked=True)

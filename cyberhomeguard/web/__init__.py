@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .. import __version__, config, i18n, ipinfo, net, playbook
 from ..devices import vendor
 from ..names import CATEGORIES, base_domain
-from ..policy import UI, PolicyError
+from ..policy import AUTO_DOMAIN, UI, PolicyError
 from ..rules import DEFAULTS, LEVELS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR, shown
 from ..store import day_start, local_day
 from .. import module
@@ -240,7 +240,8 @@ class Api:
                                                         "LIMIT 8", dev_id)]
         allowed = {r["domain"]: r["allowed"] for r in self.store.q("SELECT domain, allowed FROM baseline "
                                                                    "WHERE device_id=?", dev_id)}
-        blocks = {b["domain"]: b["id"] for b in self.app.policy.active() if b["device_id"] == dev_id}
+        blocks = {b["domain"]: b["id"] for b in self.app.policy.active()
+                  if b["domain"] or b["device_id"] == dev_id}
         targets = fold_unanswered(self.targets(first, dev_id))[:200]
         info = {}
         beat = {r["domain"]: r["seconds"] for r in self.store.q("SELECT * FROM rhythm WHERE device_id=?", dev_id)}
@@ -441,7 +442,9 @@ class Api:
             self.store.x("UPDATE incident SET note=?, changed=? WHERE id=?", str(b["note"])[:2000], time.time(), vid)
         if "rating" in b:
             self.store.x("UPDATE incident SET rating=?, changed=? WHERE id=?", b["rating"], time.time(), vid)
-            if b["rating"] == "harmless":
+            if b["rating"] == "harmless":  # that also answers open proposals
+                self.store.x("UPDATE alert SET state='done', note=? WHERE incident=? AND state='open'",
+                             i18n.msg("note.rejected_by_you"), vid)
                 self.store.x("UPDATE alert SET state='done' WHERE incident=? AND state='new'", vid)
         if b.get("action") == "seen":
             self.store.x("UPDATE alert SET state='done' WHERE incident=? AND state='new'", vid)
@@ -470,6 +473,9 @@ class Api:
         rules, val = self.app.rules.settings()
         for k, r in rules.items():
             r["title"], r["info"] = self.t(f"rule.{k}.title"), self.t(f"rule.{k}.info")
+            r["auto"] = r["scope"] == "device" or k in AUTO_DOMAIN  # may block without asking?
+            if r["action"] == "block" and not r["auto"]:
+                r["action"] = "ask"
         return {"rules": rules, "values": val, "categories": list(CATEGORIES),
                 "exceptions": sorted(self.app.threats.ignore)}
 
@@ -559,8 +565,11 @@ class Api:
                 if k in ch:
                     new[k] = bool(ch[k])
         self.store.set("rules", rules)
-        val = self.store.get("values", {})
+        val, device_block = self.store.get("values", {}), None
         for k, v in b.get("values", {}).items():
+            if k == "device_block":
+                device_block = bool(v)
+                continue
             if k in ("categories", "content_categories"):
                 val[k] = [x for x in v if x in CATEGORIES]
             elif k in ("evidence", "report_blocked"):
@@ -572,6 +581,8 @@ class Api:
             else:
                 raise ApiError("err.invalid_value")
         self.store.set("values", val)
+        if device_block is not None:
+            self.app.policy.set_device_block(device_block)
         return {}
 
     def post_exception(self, b):
@@ -630,7 +641,7 @@ class Api:
         values = b.get("values")
         if not isinstance(values, dict) or not values:
             raise ApiError("err.invalid_value")
-        overlay = dict(self.store.get("config", {}))
+        before, overlay = self.app.cfg["module"], dict(self.store.get("config", {}))
         for path, v in values.items():
             try:
                 v = config.check_value(path, v)
@@ -639,10 +650,37 @@ class Api:
             if config.FIELDS[path][1] == "secret" and v == "":
                 continue  # empty password field: keep the old one
             overlay[path] = v
+        cfg = config.apply_overlay(self.app.file_cfg, overlay)
+        touched = {p.split(".")[1] for p in values if p.startswith("module.")}
+        for name in touched:
+            self._usable(name, cfg["module"].get(name))
+        for name in touched:
+            if self._leaves(before.get(name), cfg["module"].get(name)):
+                self.app.policy.leaving(name)
         self.store.set("config", overlay)
-        self.app.cfg = config.apply_overlay(self.app.file_cfg, overlay)  # in force for good after the restart
+        self.app.cfg = cfg  # in force for good after the restart
         self.app.restart()
-        return {"restart": True}
+        # with the id the web interface can tell the new service from the old one; the demo does not restart
+        return {"restart": True, **({} if self.app.restart_hook else {"run": self.app.run_id})}
+
+    def _usable(self, name, mc):
+        """Refuses settings a module cannot start with, before they are saved."""
+        if not mc or not mc.get("enabled", True):
+            return
+        try:
+            module.load(name, mc, self.app)
+        except (ValueError, KeyError) as e:
+            raise ApiError({"mail": "err.mail_incomplete", "adguard": "err.url_incomplete",
+                            "webhook": "err.url_incomplete"}.get(name, "err.invalid_value")) from e
+        except OSError:
+            pass  # e.g. a password file that is missing right now
+
+    @staticmethod
+    def _leaves(old, new):
+        """Is a running module switched off or pointed at another machine?"""
+        if not old or not old.get("enabled", True):
+            return False
+        return not new or not new.get("enabled", True) or any(old.get(k) != new.get(k) for k in ("url", "host"))
 
     def _section(self, prefix, values):
         """Settings of a section as saved, with the not yet saved values of a form on top."""
@@ -779,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, data, "application/vnd.tcpdump.pcap",
                               [("Content-Disposition", f'attachment; filename="{name}"')])
         if path == "/health":
-            return self.reply(200, {"ok": True})
+            return self.reply(200, {"ok": True, "run": self.server.api.app.run_id})
         m = re.fullmatch(r"/blocklist/([A-Za-z0-9_-]{10,64})\.txt", path)
         if m:  # public for the FRITZ!Box, protected by the token in the address
             ff = self.server.api.app.policy.module("fritzfilter")

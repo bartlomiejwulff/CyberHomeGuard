@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.request
 
-from .. import __version__
+from .. import __version__, net
 from ..i18n import ref
 from ..names import is_ip_label
 from . import Module, secret
@@ -53,7 +53,6 @@ def support(model, version):
 
 class FritzFilter(Module):
     title = "FRITZ!Box DNS filter"
-    per_device = False  # the box filters for all devices
 
     def __init__(self, name, cfg, app):
         super().__init__(name, cfg, app)
@@ -70,12 +69,8 @@ class FritzFilter(Module):
     def token(self):
         return self.app.store.get("fritzfilter_token")
 
-    def entries(self):
-        """{domain: [device ids]}"""
-        return self.app.store.get("fritzfilter", {})
-
     def domains(self):
-        return sorted(self.entries())
+        return sorted(self.app.policy.domains())
 
     def detected(self):
         """Listed threats that devices here contacted. Read from the alerts, so a false alarm, a rejected proposal or
@@ -84,8 +79,8 @@ class FritzFilter(Module):
             return []
         out, rejected = set(), set()
         for r in self.app.store.q("SELECT DISTINCT a.domain, a.note LIKE '%note.rejected_by_you%' AS rejected "
-                                  "FROM alert a JOIN device d ON d.id=a.device_id "
-                                  "WHERE a.rule IN ('threat','residential_proxy') AND a.domain IS NOT NULL AND NOT d.protected"):
+                                  "FROM alert a "
+                                  "WHERE a.rule IN ('threat','residential_proxy') AND a.domain IS NOT NULL"):
             if is_ip_label(r["domain"]):
                 continue
             hit = self.app.threats.host(r["domain"])
@@ -161,23 +156,14 @@ class FritzFilter(Module):
         w = self.app.cfg["web"]
         base = (w.get("address") or "").rstrip("/")
         if not base:
-            ip = next((a for a in sorted(self.app.nets.own) if "." in a and not a.startswith("127.")), "IP")
+            host = (self.app.cfg["module"].get("fritzbox") or {}).get("host") or net.default_router()
+            ip = net.source_ip(host) or next(
+                (a for a in sorted(self.app.nets.own) if "." in a and not a.startswith("127.")), "IP")
             base = f"http://{ip}:{w['port']}"
         return f"{base}/blocklist/{self.token}.txt"
 
     def block_domain(self, dev, domain, on):
-        entries = self.entries()
-        devs = set(entries.get(domain, []))
-        if on:
-            devs.add(dev["id"])
-        else:
-            devs.discard(dev["id"])
-        if devs:
-            entries[domain] = sorted(devs)
-        else:
-            entries.pop(domain, None)
-        self.app.store.set("fritzfilter", entries)
-        self._status()
+        pass  # the list is made from the active blocks each time the box fetches it
 
     def run(self):
         self.ready = True

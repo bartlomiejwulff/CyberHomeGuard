@@ -115,12 +115,13 @@ class Fritz(Quiet):
 
 
 class AdGuard(Quiet):
-    """srv: rules (list), log (list)"""
+    """srv: rules (list), log (list), dns (dict)"""
 
     def do_GET(self):
         p = urlsplit(self.path).path.removeprefix("/control/")
         data = {"status": {"running": True}, "querylog": {"data": self.server.log, "oldest": ""},
-                "filtering/status": {"user_rules": self.server.rules}}[p]
+                "filtering/status": {"user_rules": self.server.rules},
+                "dns_info": getattr(self.server, "dns", {"blocking_mode": "default"})}[p]
         self.out(json.dumps(data), ctype="application/json")
 
     def do_POST(self):

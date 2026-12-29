@@ -126,7 +126,7 @@ async function blockDialog(dev, name, domain, alertId) {
   const sel = durationSelect();
   const yes = await ask({
     title: domain ? T("ui.block_domain_q") : T("ui.block_device_q"),
-    text: domain ? T("ui.block_domain_text", { name, domain }) : T("ui.block_device_text", { name }),
+    text: domain ? T("ui.block_domain_text", { domain }) : T("ui.block_device_text", { name }),
     body: h("label.field", {}, h("span", {}, T("ui.duration")), sel), ok: T("ui.block"), stop: true });
   if (!yes) return;
   const minutes = sel.value ? Number(sel.value) : null;
@@ -339,18 +339,18 @@ function cfgFields(section, only) {
     [p, f.type === "bool" ? el.checked : f.type === "int" ? Number(el.value) : el.value]));
   return { rows, values };
 }
-async function waitRestart() {
+async function waitRestart(run) {  // until the service answers that is not the one from before
   toast(T("ui.restarting"));
-  await sleep(2500);
   for (let i = 0; i < 90; i++) {
-    try { if ((await fetch("/health", { cache: "no-store" })).ok) return; } catch {}
     await sleep(1000);
+    try { const r = await (await fetch("/health", { cache: "no-store" })).json(); if (r.ok && r.run !== run) return true; } catch {}
   }
+  return false;
 }
 async function saveConfig(values) {
-  try { await api("config", { values }); } catch (e) { if (e.message !== "logged-out") toast(e.message); return false; }
-  await waitRestart();
-  toast(T("ui.saved_restarted"));
+  let r;
+  try { r = await api("config", { values }); } catch (e) { if (e.message !== "logged-out") toast(e.message); return false; }
+  toast(T(!r.run || await waitRestart(r.run) ? "ui.saved_restarted" : "ui.restart_slow"));
   return true;
 }
 function resultLine(el, fn) {  // runs fn, shows its text or the error in el
@@ -451,7 +451,7 @@ const views = {
       onchange: e => save({ [key]: e.target.checked }) }), h("span", {}, title, h("br"), h("span.small.muted", {}, text)));
     const name = h("input", { type: "text", value: g.name || "", placeholder: g.hostname || g.ip4 || "", maxlength: 60,
       onchange: e => save({ name: e.target.value }) });
-    const blockable = z => act_ && s.domain_blockable && !g.protected && !/^[\d.:a-f]*[:.][\d:a-f]+$|^~/.test(z.domain);
+    const blockable = z => act_ && s.domain_blockable && !/^[\d.:a-f]*[:.][\d:a-f]+$|^~/.test(z.domain);
     return [h("button.linkbtn", { onclick: () => go("devices") }, T("ui.all_devices")),
       h("div.top", {}, h("h1.brk", {}, g.display), rangePicker()),
       learning && h("div.notice", {}, T("ui.learning", { n: Math.ceil((g.learn_until - Date.now() / 1000) / 86400) })),
@@ -570,8 +570,8 @@ const views = {
 
   async blocks() {
     const d = await api("blocks"), on = d.blocks.filter(b => b.state !== "released"), old = d.blocks.filter(b => b.state === "released");
-    const row = b => h("li.alert", {}, h("div.head", {}, h("button.linkbtn.brk", { onclick: () => openDevice(b.device_id) }, b.device || T("ui.deleted_device")),
-      h("span.brk", {}, b.domain || T("ui.whole_device")), h("span.when.small.muted", {}, when(b.created))),
+    const row = b => h("li.alert", {}, h("div.head", {}, b.domain ? h("strong.brk", {}, b.domain) : h("button.linkbtn.brk", { onclick: () => openDevice(b.device_id) }, b.device || T("ui.deleted_device")),
+      h("span.brk", {}, T(b.domain ? "ui.for_all_devices" : "ui.whole_device")), h("span.when.small.muted", {}, when(b.created))),
       h("p.small.muted", {}, T(b.origin === "auto" ? "ui.blocked_auto" : "ui.blocked_manual") + ", " +
         (b.state === "released" ? T("ui.released_again") : b.until ? T("ui.ends", { when: when(b.until) }) : T("ui.no_end"))),
       b.state === "error" && h("p.small", {}, T("ui.release_error", { error: b.error })),
@@ -642,13 +642,18 @@ const views = {
           h("ul.rows", {}, Object.entries(d.rules).map(([k, r]) => h("li.rule", {},
             h("div", {}, levelChip(r.level), " ", h("label.lvl.lvl-" + r.level, {}, r.title), h("div.small.muted", {}, r.info)),
             h("select", { "aria-label": T("ui.reaction", { title: r.title }), onchange: e => save({ rules: { [k]: e.target.value === "off" ? { enabled: false } : { enabled: true, action: e.target.value } } }) },
-              [["off", T("ui.off")], ["report", T("ui.report_only")], ["ask", T("ui.propose_block")], ["block", T("ui.block_auto")]].map(([v, t]) =>
+              [["off", T("ui.off")], ["report", T("ui.report_only")], ["ask", T("ui.propose_block")], r.auto && ["block", T("ui.block_auto")]].filter(Boolean).map(([v, t]) =>
                 h("option", { value: v, selected: v === (r.enabled ? r.action : "off") }, t))),
             h("label.check", {}, h("input", { type: "checkbox", checked: r.mail, onchange: e => save({ rules: { [k]: { mail: e.target.checked } } }) }), T("ui.mail"))))))),
+        h("section.card", {}, h("header", {}, h("h2", {}, T("ui.blocks"))),
+          h("label.check", {}, h("input", { type: "checkbox", checked: !!d.values.device_block, onchange: async e => { const box = e.target;
+            if (box.checked && !await ask({ title: T("ui.device_block_q"), text: T("ui.device_block_text"), ok: T("ui.turn_on") })) { box.checked = false; return; }
+            save({ values: { device_block: box.checked } }); } }),
+            h("span", {}, T("ui.device_block"), h("br"), h("span.small.muted", {}, T("ui.device_block_help")))),
+          h("div.grid.gap", {}, num("block_minutes", T("ui.block_minutes")))),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.thresholds"))),
           h("div.grid", {}, num("upload_min_mb", T("ui.upload_min")), num("upload_factor", T("ui.upload_factor")),
-            num("max_targets", T("ui.max_targets")), num("new_target_upload_mb", T("ui.new_target_upload")),
-            num("block_minutes", T("ui.block_minutes"))),
+            num("max_targets", T("ui.max_targets")), num("new_target_upload_mb", T("ui.new_target_upload"))),
           h("p.small", {}, T("ui.behaviour_for")),
           d.categories.map(k => h("label.check", {}, h("input", { type: "checkbox", checked: d.values.categories.includes(k),
             onchange: e => save({ values: { categories: e.target.checked ? [...d.values.categories, k] : d.values.categories.filter(x => x !== k) } }) }), category(k)))),
@@ -681,7 +686,7 @@ function settingsSaver(d) {
       try {
         await api("settings", b);
         toast(T("ui.saved"));
-        if (b.values && b.values.notify_from) {  // decides what the badge in the menu counts
+        if (b.values && ("notify_from" in b.values || "device_block" in b.values)) {  // badge in the menu, buttons for blocking
           S.status = await api("status");
           $(".shell > nav")?.replaceWith(shell());
         }

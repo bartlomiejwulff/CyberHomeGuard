@@ -27,8 +27,15 @@ list zagrożeń i codzienne sprawdzenie na GitHub, czy jest nowa wersja (można 
 | Automatyczne blokowanie | nie | tylko dla reguł, które tak ustawisz |
 
 Powrót do trybu Monitor znosi wszystkie blokady. Po przełączeniu na Action istniejące alarmy stają się tylko
-propozycjami. Urządzenia oznaczone „Nigdy nie blokuj” pozostają nietknięte. Automatycznych blokad nigdy nie jest więcej
-niż pięć na godzinę.
+propozycjami.
+
+- **Domeny** są blokowane dla wszystkich urządzeń, wszędzie tam, gdzie to skonfigurowano: AdGuard Home, filtr DNS
+  FRITZ!Box, własny serwer DNS. Automatycznie robią to tylko reguły oparte na listach (znane zagrożenia, trackery),
+  pozostałe to proponują.
+- **Całe urządzenia** odcina od internetu FRITZ!Box. Służy do tego osobny przełącznik w sekcji System, domyślnie
+  wyłączony. Urządzenia oznaczone „Nigdy nie blokuj internetu” pozostają nietknięte.
+
+Automatycznych blokad nigdy nie jest więcej niż pięć na godzinę.
 
 ## Instalacja
 
@@ -195,14 +202,14 @@ Operator sieci i kraj pochodzą z bazy danych [iptoasn.com](https://iptoasn.com)
 |---|---|---|
 | fritzbox | przechwytywanie, lista urządzeń, blokowanie całych urządzeń | jedno źródło danych jest wymagane |
 | interface | przechwytywanie na porcie lustrzanym przełącznika | alternatywa |
-| dns | własny serwer DNS: widoczne zapytania, blokowanie domen dla urządzenia, listy blokad | opcjonalny |
+| dns | własny serwer DNS: widoczne zapytania, blokowanie domen, listy blokad | opcjonalny |
 | adguard | to samo przez istniejący AdGuard Home | opcjonalny |
 | threats | pobieranie list zagrożeń, aktywny także bez wpisu | opcjonalny |
 | mail | alarmy i raporty | opcjonalny |
 | webhook | alarmy jako JSON, np. dla Home Assistant | opcjonalny |
 | fritzfilter | blokowanie domen przez filtr DNS FRITZ!Box (FRITZ!OS 8.50+), dla wszystkich urządzeń | opcjonalny |
 
-Blokowanie pojedynczych domen wymaga `dns`, `adguard` lub `fritzfilter`. Jeśli AdGuard Home jest serwerem nadrzędnym FRITZ!Box (urządzenia pytają router), AdGuard widzi tylko router; CyberHomeGuard rozpoznaje to i blokuje wtedy dla wszystkich urządzeń zamiast dla jednego. Z `fritzfilter` CyberHomeGuard udostępnia pod własnym adresem małą listę blokowanych domen; FRITZ!Box pobiera ją jako jedną ze swoich list filtrów DNS. W System > Filtr DNS FRITZ!Box CyberHomeGuard sprawdza, czy twój router ma filtr, i pokazuje, jak jednorazowo podłączyć listę. Opcjonalnie zawiera ona także pełną listę HaGeZi Pro (reklamy, śledzenie; `hagezi_pro`) i wykryte zagrożenia (`add_detected`), oba tylko w trybie Action. Ograniczeniem jest pamięć wewnętrzna routera: podczas aktualizacji potrzebuje przez chwilę około dwa razy tyle miejsca, ile zajmuje lista. Własne moduły: dziedzicz po `cyberhomeguard.module.Module`
+Blokowanie pojedynczych domen wymaga `dns`, `adguard` lub `fritzfilter`. Jeśli AdGuard Home jest serwerem nadrzędnym FRITZ!Box (urządzenia pytają router), AdGuard widzi tylko router; CyberHomeGuard rozpoznaje to i ustala na podstawie przechwyconego ruchu, które urządzenie pytało. Tryb blokowania ustawiony w AdGuard nie ma znaczenia. Z `fritzfilter` CyberHomeGuard udostępnia pod własnym adresem małą listę blokowanych domen; FRITZ!Box pobiera ją jako jedną ze swoich list filtrów DNS. W System > Filtr DNS FRITZ!Box CyberHomeGuard sprawdza, czy twój router ma filtr, i pokazuje, jak jednorazowo podłączyć listę. Opcjonalnie zawiera ona także pełną listę HaGeZi Pro (reklamy, śledzenie; `hagezi_pro`) i wykryte zagrożenia (`add_detected`), oba tylko w trybie Action. Ograniczeniem jest pamięć wewnętrzna routera: podczas aktualizacji potrzebuje przez chwilę około dwa razy tyle miejsca, ile zajmuje lista. Własne moduły: dziedzicz po `cyberhomeguard.module.Module`
 i dodaj przez `[module.nazwa]` oraz `class = "pakiet.plik:Klasa"`.
 
 ## Czego nie potrafi

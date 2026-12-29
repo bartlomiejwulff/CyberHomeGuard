@@ -11,6 +11,7 @@ BAD_PORTS = {23: "Telnet", 2323: "Telnet", 25: "~mail_sending", 445: "~windows_s
 MIN_STARTS, NX_WINDOW, NX_LIMIT, TUNNEL_NAMES = 12, 600, 25, 60
 WINDOW = 600  # scans and password guessing are counted over ten minutes
 SCAN_HOSTS, SCAN_PORTS, GUESSES = 30, 20, 60
+WEB_PORTS, WEB_GUESSES = {80, 443}, 240  # apps and sync clients open many connections to a web service
 NOT_SCANNED = {443, 853}  # unanswered HTTPS is everyday life (IPv6 trials, blocked devices), scanners use other ports
 
 
@@ -76,7 +77,7 @@ class Behaviour:
         key = (dev, remote, port)
         if key not in self.knocks and len(self.knocks) > 20000:
             self.knocks.clear()
-        self.knocks.setdefault(key, collections.deque(maxlen=GUESSES * 4)).append(ts)
+        self.knocks.setdefault(key, collections.deque(maxlen=WEB_GUESSES)).append(ts)
         self.knocked.add(key)
 
     def failed_lookup(self, ts, dev, name):
@@ -123,7 +124,7 @@ class Behaviour:
         for key in self.knocked:
             dev, remote, port = key
             n = sum(now - t <= WINDOW for t in self.knocks.get(key, ()))
-            if n >= GUESSES:
+            if n >= (WEB_GUESSES if port in WEB_PORTS else GUESSES):
                 out.append((dev, "guessing", f"Port {port}", {"ip": remote, "port": port, "count": n}))
         self.knocked = set()
         for key, q in list(self.tunnel.items()):

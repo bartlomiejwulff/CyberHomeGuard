@@ -10,7 +10,7 @@ from . import payload
 from . import quic
 from .behaviour import Behaviour
 from .names import normalize
-from .registry import ip_str
+from .registry import ip_raw, ip_str
 from .store import local_day
 
 log = logging.getLogger("engine")
@@ -59,6 +59,7 @@ class Flow:
 PROTO = {6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMPv6"}
 ATTEMPT_WAIT = 8  # seconds without an answer after which an outgoing TCP attempt counts as unanswered
 BOX_TTL = 63  # TTL of packets the router itself sends into the home network; nothing from the internet arrives so high
+SINKHOLES = frozenset({"0.0.0.0", "::", "127.0.0.1", "::1"})  # addresses that stand for "blocked"
 HOLD_DNS = 45  # seconds a DNS hit waits for the block information from AdGuard
 EVIDENCE_FIRST, EVIDENCE_MAX = 8, 300
 
@@ -103,6 +104,8 @@ class Engine:
         self.started, self.last_packet, self.lag, self._mindiff = time.time(), 0, 0.0, None
         self.dns_seen_at, self._raw_mac, self.router_mac = {}, {}, None
         self.blocked_names = collections.OrderedDict()  # listed names that were recently answered as blocked
+        self.filtered, self.filter_log = collections.OrderedDict(), False  # names a DNS filter says it blocked
+        self.sinkholes = SINKHOLES  # AdGuard may add addresses of its own
         self.watch, self.watch_last = set(), 0  # self check of the capture: counted address, time of its last packet
 
     # ------------------------------------------------------------ input
@@ -258,9 +261,11 @@ class Engine:
         name = P.clean_host(name.encode("ascii", "ignore"))
         if not name:
             return
+        if blocked:
+            self.filter_said(ts, name)
         # Answers that lead nowhere (0.0.0.0 or ::, REFUSED) are blocked, even without a message from the filter.
         # This way the capture recognises blocks by AdGuard, Pi-hole or the FRITZ!Box parental controls.
-        blocked = blocked or rcode == 5 or bool(ips) and all(i in ("0.0.0.0", "::") for i in ips)
+        blocked = blocked or rcode == 5 or bool(ips) and all(i in self.sinkholes for i in ips)
         with self.lock:
             self.stats["dns"] += 1
             if house:  # only then do we know what a device normally resolves via DNS
@@ -276,7 +281,8 @@ class Engine:
                 # No contact if a filter blocked it or the answer holds no usable address: 0.0.0.0 or ::, NXDOMAIN,
                 # REFUSED, or an empty answer. The last one is what AdGuard gives for blocked HTTPS/SVCB lookups
                 # (type 65), which modern devices send next to A/AAAA.
-                usable = [i for i in ips if i not in ("0.0.0.0", "::")]
+                # An address in the house is a filter's own page, not the listed server.
+                usable = [i for i in ips if i not in self.sinkholes and self.nets.kind(ip_raw(i)) == "x"]
                 stopped = blocked or rcode == 3 or (answer and not usable)
                 if stopped:
                     self.blocked_names[name] = ts
@@ -288,6 +294,8 @@ class Engine:
                     ev["question"] = True  # answer still to come: says nothing about blocked or not
                 self._hit(client, "domain", name, hit, 53, None, stopped, ev=ev)
             for ip in ips:
+                if ip in self.sinkholes:
+                    continue
                 self.dns[(client, ip)] = self.dns_any[ip] = name
                 self.dns.move_to_end((client, ip))
                 self.dns_any.move_to_end(ip)
@@ -295,6 +303,17 @@ class Engine:
                 self.dns.popitem(last=False)
             while len(self.dns_any) > MAX_DNS:
                 self.dns_any.popitem(last=False)
+
+    def filter_said(self, ts, name):
+        """A DNS filter reports that it blocked this name. It counts whatever answer the filter is set to give
+        (NXDOMAIN, REFUSED, an address of its own)."""
+        name = P.clean_host(name.encode("ascii", "ignore"))
+        with self.lock:
+            self.filter_log = True
+            self.filtered[name] = ts
+            self.filtered.move_to_end(name)
+            while len(self.filtered) > 20000:
+                self.filtered.popitem(last=False)
 
     def label(self, host):
         """Folds random-looking name parts, except for list hits: there the exact name counts."""
@@ -317,6 +336,11 @@ class Engine:
                     return  # the answered lookup says more than a bare question
                 blocked = _dns_blocked(old, blocked, ev or {})
                 ev = {**(ev or {}), "count": old[5].get("count", 1) + 1}
+        if old and kind == "ip":
+            # several connections with the same address in one round: the one that says most counts
+            weight = lambda sure, w: (sure, not w.startswith("in-"))
+            if weight(hit[1], way) < weight(old[0][1], old[4]):
+                return
         if old or len(self.hits) < 5000:
             self.hits[key] = (hit, port, name, blocked, way, ev or {})
             if flow is not None and flow.ev is not None and not way.startswith("in-"):
@@ -361,7 +385,7 @@ class Engine:
                 if (f.up or f.down) and (f.name or ready or dead or now - f.first > 5):
                     client, remote = ip_str(key[0]), ip_str(key[2])
                     if f.inbound:
-                        host, src = f"~inbound|{key[1]}", "inbound"
+                        host, src = f"~inbound|{key[1]}", "inbound" if f.answered else "unanswered"
                         if f.new:
                             if hit := self.threats.ip(remote):
                                 self._hit(client, "ip", remote, hit, key[1], None, way=self._way(f),
@@ -407,7 +431,8 @@ class Engine:
                     del self.flows[key]
             dnsq, self.dnsq = self.dnsq, collections.Counter()
             hits, self.hits = self.hits, {}
-            failed, self.failed = self.failed, []
+            lookups_failed = self._really_failed(now)
+            failed, self.failed = [x[:3] for x in lookups_failed if x[3]], [x[:3] for x in lookups_failed if not x[3]]
             lookups, self.lookups = self.lookups, []
             exposed, self.exposed = self.exposed, {}
             evid, self.evid = self.evid, {}
@@ -447,7 +472,7 @@ class Engine:
             for (client, kind, indicator), info in hits.items():
                 if kind == "domain" and info[1] == 53 and not info[3] and info[5].get("question"):
                     # Only the question was seen. Wait for the answer, or for AdGuard's log, which comes late.
-                    seen_block = self.blocked_names.get(indicator)
+                    seen_block = self.blocked_names.get(indicator) or self.filtered.get(indicator)
                     if seen_block and abs(seen_block - info[5].get("time", now)) < 600:
                         info = (*info[:3], True, info[4], {**info[5], "blocked": True})
                     elif now - info[5].get("time", now) < HOLD_DNS:
@@ -496,6 +521,16 @@ class Engine:
         self.rules.behaviour(self.behaviour.check(now), dns_ok, now)
         self.choose_deep()
         return events
+
+    def _really_failed(self, now):
+        """Failed lookups as (time, client, name, decided?). A filter that answers NXDOMAIN looks the same as a domain
+        that does not exist; its log tells the difference, but comes late."""
+        out = []
+        for ts, client, name in self.failed:
+            said = self.filtered.get(name)
+            if said is None or abs(said - ts) > 600:
+                out.append((ts, client, name, not self.filter_log or now - ts >= HOLD_DNS))
+        return out
 
     def choose_deep(self):
         """Which devices may have their content analysed? Only explicitly chosen categories, never unknown ones."""
