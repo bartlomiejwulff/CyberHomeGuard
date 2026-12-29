@@ -4,6 +4,7 @@ import collections
 import statistics
 
 from .names import base_domain, is_ip_label
+from .relay import Relay
 
 BAD_PORTS = {23: "Telnet", 2323: "Telnet", 25: "~mail_sending", 445: "~windows_shares", 3389: "~rdp",
              5555: "~adb", 6667: "IRC", 7547: "~router_management"}
@@ -36,6 +37,7 @@ class Behaviour:
         self.tunnel = {}
         self.changed, self.nx, self.remotes, self.ports = set(), {}, {}, set()
         self.tries, self.tried, self.knocks, self.knocked = {}, set(), {}, set()
+        self.relay = Relay()
         self.used, self.new_ports, self.used_day, self.counted = set(), [], None, {}
 
     def connection(self, ts, dev, host, remote, port, proto, named, sure=True):
@@ -116,6 +118,7 @@ class Behaviour:
         for dev, port, host in self.new_ports:
             out.append((dev, "port", host, {"port": port}))
         self.new_ports = []
+        out += [(dev, "relay", None, info) for dev, info in self.relay.check(now)]
         out += self._scans(now)
         for key in self.knocked:
             dev, remote, port = key

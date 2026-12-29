@@ -85,7 +85,7 @@ class FritzFilter(Module):
         out, rejected = set(), set()
         for r in self.app.store.q("SELECT DISTINCT a.domain, a.note LIKE '%note.rejected_by_you%' AS rejected "
                                   "FROM alert a JOIN device d ON d.id=a.device_id "
-                                  "WHERE a.rule='threat' AND a.domain IS NOT NULL AND NOT d.protected"):
+                                  "WHERE a.rule IN ('threat','residential_proxy') AND a.domain IS NOT NULL AND NOT d.protected"):
             if is_ip_label(r["domain"]):
                 continue
             hit = self.app.threats.host(r["domain"])

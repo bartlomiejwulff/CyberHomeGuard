@@ -17,6 +17,7 @@ log = logging.getLogger("rules")
 _R = lambda level, action, scope, mail: dict(level=level, action=action, scope=scope, mail=mail)
 RULES = {
     "threat": _R("critical", "ask", "target", True),
+    "residential_proxy": _R("critical", "ask", "device", True),
     "threat_blocked": _R("info", "report", "device", False),
     "suspicious_ip": _R("warning", "report", "device", True),
     "malware_pattern": _R("critical", "ask", "device", True),
@@ -68,6 +69,7 @@ class Rules:
         self.store, self.policy = store, policy
         self.trackers = TRACKERS | {t.lower() for t in trackers}
         self.sent = {}  # (device, target, day) -> bytes at the last alert about uploads to a new target
+        self.is_proxy = self.ignored = lambda name: False  # proxy server? marked as a false alarm? (set by the app)
         self.cut_off = lambda dev: False  # device without internet in the router (set by the app)
 
     def settings(self):
@@ -101,6 +103,10 @@ class Rules:
             if kind == "domain":
                 if blocked and port == 53 and not val["report_blocked"]:
                     self._stopped(d, indicator, ev, now, rules, val)  # a filter took care of it: only count
+                    continue
+                if self.is_proxy(indicator) and not blocked:
+                    self._alert("residential_proxy", d, indicator, msg(
+                        "alert.proxy_lookup" if port == 53 else "alert.proxy_server", target=indicator), now, rules, ev, more)
                     continue
                 key = "alert.threat_lookup" if port == 53 else "alert.threat_connection"
                 self._alert("threat", d, indicator, msg(key + ("_blocked" if blocked else ""), target=indicator,
@@ -148,12 +154,13 @@ class Rules:
     def past_threat(self, dev_id, host, hit, when, only_blocked):
         """Hit in old data; each only once. Returns 1 if new."""
         d = self.store.one("SELECT * FROM device WHERE id=?", dev_id)
-        if not d or self.store.one("SELECT 1 FROM alert WHERE rule='threat' AND device_id=? AND domain=?", dev_id, host):
+        rule = "residential_proxy" if self.is_proxy(host) and not only_blocked else "threat"
+        if not d or self.store.one("SELECT 1 FROM alert WHERE rule=? AND device_id=? AND domain=?", rule, dev_id, host):
             return 0
         if only_blocked and not self.settings()[1]["report_blocked"]:
             return 0  # blocked back then: no contact, no finding
         day = time.strftime("%Y-%m-%d", time.localtime(when))
-        self._alert("threat", d, host, msg("alert.look_back" + ("_blocked" if only_blocked else ""), day=day, target=host,
+        self._alert(rule, d, host, msg("alert.look_back" + ("_blocked" if only_blocked else ""), day=day, target=host,
                                            list=hit[0]), time.time(),
                     ev={"kind": "look_back", "time": when, "name": host}, extra={"list": hit[0]})
         return 1
@@ -193,6 +200,13 @@ class Rules:
             elif rule == "dns_tunnel":
                 self._alert(rule, d, target, msg("alert.dns_tunnel", n=info["count"], target=target, bytes=info["bytes"]),
                             now, rules, ev)
+            elif rule == "relay":
+                if not any(map(self.ignored, info["names"] + info["servers"])):
+                    server = info["names"][0]
+                    self._alert("residential_proxy", d, server, msg(
+                        "alert.proxy_relay", n=info["hosts"], received=info["received"], sent=info["sent"], target=server),
+                        now, rules, {"kind": rule, "name": server, "ip": info["server"], "hosts": info["hosts"],
+                                     "fetched": info["received"], "passed_on": info["sent"]})
             elif rule == "random_names":
                 self._alert(rule, d, None, msg("alert.random_names", n=info["count"], example=info["example"]),
                             now, rules, ev)

@@ -440,6 +440,8 @@ class Engine:
                     self._add_target(day, dev, host, *v)
                     self._log(now, dev, host, remote, port, proto, "in" if inbound else "out", *v, 0)
                     events.append(Event(dev, host, remote, port, proto, v[0], v[1], v[2], src, inbound))
+                    if not inbound:
+                        self.behaviour.relay.volume(now, dev, host, remote, port, v[0], v[1])
             find = lambda c: seen.get(c) or self.reg.by_ip.get(c) or self.reg.lookup(c, now)
             bad, later = [], []
             for (client, kind, indicator), info in hits.items():

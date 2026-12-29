@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.14
+- New rule "Suspected residential proxy": finds devices that route other people's traffic through your connection, such as cheap TV boxes or apps that "share" bandwidth. It reports in two cases: the device talks to a server of a known proxy network (built-in list, more with `proxies = ["example.com"]` under `[detection]`), or it passes on to one server what it fetches from many unrelated networks, at the same time and in the same amount, in two hours within a day. The second way needs no list and no learning phase, so a device that was hijacked at the factory is found too.
+- The rule applies to all devices, comes with an explanation in plain words, and proposes to disconnect the device in action mode. If you run a VPN exit or Tor node yourself, mark the alert as a false alarm.
+- Limit: while a device has much traffic of its own (streaming from several servers, browsing), that hides the pattern; it shows in hours when the device is otherwise idle.
+
 ## 0.9.13
 - Removed: HTTPS to the FRITZ!Box (new in 0.9.11). In practice encrypting the capture cost far too much computing power. Login, TR-064 and capture use HTTP again as before 0.9.11. Nothing to do when updating: if the option was on, the saved setting (also `https = true` in `config.toml`) is ignored, and an address with `https://` is asked over HTTP.
 

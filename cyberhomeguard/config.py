@@ -7,7 +7,7 @@ DEFAULTS = {
                 "report": "weekly", "language": "en", "update_check": True},
     "network": {"local_nets": []},
     "web": {"listen": "0.0.0.0", "port": 8090, "address": ""},
-    "detection": {"trackers": []},
+    "detection": {"trackers": [], "proxies": []},
     "module": {"threats": {"enabled": True}},
 }
 REPORTS = ("off", "daily", "weekly")

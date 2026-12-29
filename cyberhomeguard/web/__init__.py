@@ -375,13 +375,13 @@ class Api:
             last = evs[-1] if evs else {}
             if a["rule"] not in guides:
                 k = last.get("kind")  # behaviour findings carry ip/port without being a connection
-                vals = {"ip": last.get("remote") or (last.get("ip") if k in ("guessing", "scan") else None),
+                vals = {"ip": last.get("remote") or (last.get("ip") if k in ("guessing", "scan", "relay") else None),
                         "port": last.get("remote_port") or (last.get("port") if k in ("scan", "port") else None),
                         "lport": last.get("local_port") or (last.get("port") if k == "guessing" else None),
                         "name": a["domain"] if a["domain"] and not a["domain"].startswith("Port ") else last.get("name"),
                         "device": dev.get("display"), "device_ip": dev.get("ip4")}
                 guides[a["rule"]] = {"title": a["title"], **playbook.render(a["rule"], vals, self.lang)}
-            for x in [a["domain"]] + [e.get("remote") or (e.get("ip") if e.get("kind") in ("guessing", "scan") else None)
+            for x in [a["domain"]] + [e.get("remote") or (e.get("ip") if e.get("kind") in ("guessing", "scan", "relay") else None)
                                       for e in evs]:
                 if x and " " not in x and len(indicators) < 8:
                     indicators.setdefault(x, None)
@@ -508,7 +508,7 @@ class Api:
             self.store.x("UPDATE alert SET state='done' WHERE id=? AND state='new'", int(b["id"]))
         elif action == "exception":
             a = self.store.one("SELECT * FROM alert WHERE id=?", int(b["id"]))
-            if not a or a["rule"] not in ("threat", "suspicious_ip"):
+            if not a or a["rule"] not in ("threat", "residential_proxy", "suspicious_ip"):
                 raise ApiError("err.only_list_hits")
             hit = self.app.threats.host(a["domain"])
             self.app.threats.set_ignore(self.app.threats.ignore | {hit[1] if hit else a["domain"]})
