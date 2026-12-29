@@ -1,0 +1,69 @@
+# A new version in cyberhomeguard/__init__.py on main becomes a release: tests, image for Home Assistant, tag, release.
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=$(sed -n 's/^__version__ = "\([0-9.]*\)"$/\1/p' cyberhomeguard/__init__.py)
+          [ -n "$v" ]
+          tags=$(git ls-remote --tags origin "refs/tags/v$v")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          [ -n "$tags" ] && echo "new=false" >> "$GITHUB_OUTPUT" || echo "new=true" >> "$GITHUB_OUTPUT"
+  tests:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/tests.yml
+  release:
+    needs: [version, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: homeassistant/cyberhomeguard/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ env.VERSION }}
+          tags: |
+            ghcr.io/bartlomiejwulff/cyberhomeguard:${{ env.VERSION }}
+            ghcr.io/bartlomiejwulff/cyberhomeguard:latest
+          push: true
+      - name: Release with the notes from the changelog
+        run: |
+          awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          [ -s notes.md ]
+          gh release view "v$VERSION" >/dev/null 2>&1 ||  # when run again
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "CyberHomeGuard $VERSION" --notes-file notes.md
+      - name: Can Home Assistant load the image?
+        run: |
+          repo=bartlomiejwulff/cyberhomeguard
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token) || token=
+          curl -fsS -o /dev/null -H "Authorization: Bearer $token" -H "Accept: application/vnd.oci.image.index.v1+json" \
+            "https://ghcr.io/v2/$repo/manifests/$VERSION" || {
+            echo "::error::The image is not public. Once: https://github.com/users/bartlomiejwulff/packages/container/cyberhomeguard/settings > Change visibility > Public"
+            exit 1; }

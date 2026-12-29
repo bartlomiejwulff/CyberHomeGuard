@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.19
+- App (add-on) for Home Assistant: installation without a command line, web interface in the sidebar, updates by Home Assistant, automatically if you switch that on. See README.
+- Moving: a new installation takes over devices, history, alerts, blocks and settings of another one (during the setup or under System > Settings > Moving). The other one then pauses.
+- `uninstall.sh` removes CyberHomeGuard, releases its blocks and asks whether settings and recordings should go too.
+- Fixed versions: every version is now a [release](https://github.com/bartlomiejwulff/CyberHomeGuard/releases) on GitHub. The update notice looks for the latest release instead of the current state of development, and shows the command for exactly this version.
+
 ## 0.9.18
 - Incident page: rating and "Mark all as seen" are at the top, proposals for blocking come first, only three alerts are shown at once, and commands and technical details are folded. The title no longer counts alerts of other rules as the same finding ("14× Known threat").
 - Overview: open alerts are above the volumes.

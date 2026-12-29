@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import secrets
+import shutil
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -23,14 +25,14 @@ from ..names import CATEGORIES, base_domain
 from ..policy import AUTO_DOMAIN, UI, PolicyError
 from ..rules import DEFAULTS, LEVELS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR, shown
 from ..store import day_start, local_day
-from .. import module
+from .. import module, transfer, updates
 
 log = logging.getLogger("web")
 HERE = os.path.dirname(__file__)
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/app.css": ("app.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
-       "manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+       "manifest-src 'self'; form-action 'self'; frame-ancestors {frame}; base-uri 'none'")
 SESSION = 30 * 86400
 COOKIE = "chg"
 RATINGS = ("open", "harmless", "confirmed")
@@ -143,13 +145,14 @@ class Api:
         cap = any(hasattr(m, "interface") or m.name == "interface" for m in self.app.modules)
         fault = next((m.capture_state for m in self.app.modules if isinstance(getattr(m, "capture_state", None), dict)
                       and m.capture_state["k"] == "fb.interrupted"), None)
-        return {"version": __version__, "update": self.app.updates.available(), "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
+        return {"version": __version__, "update": (new := self.app.updates.available()),
+                "update_command": updates.COMMAND.format(v=new) if new else "", "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
                 "dns": e.stats["dns"], "lag": round(e.lag, 1), "last_packet": e.last_packet, "capture": cap,
                 "fault": self.text(fault) if fault else "",
                 "coverage": next((m.coverage for m in self.app.modules if getattr(m, "coverage", None) is not None), None),
                 "coverage_why": self.coverage_why(),
                 "check": next((m.check for m in self.app.modules if getattr(m, "check", None)), None),
-                "setup": self.store.get("setup"),
+                "setup": self.store.get("setup"), "moved": self.app.moved,
                 "learning_days": self.learning_days(),
                 "open": self.store.one("SELECT count(*) n FROM alert WHERE state='open'")["n"],
                 "new": self.store.one(f"SELECT count(DISTINCT incident) n FROM alert a WHERE {self.wanted()}")["n"],
@@ -402,7 +405,7 @@ class Api:
                 "note": v["note"], "rating": v["rating"], "first": first, "last": last,
                 "remotes": [self.context(x, dev.get("id")) for x in indicators],
                 "timeline": self.timeline(dev.get("id"), first, last, set(indicators)),
-                "evidence": [{"name": b["indicator"], "packets": b["packets"], "url": f"/api/evidence?d={b['device_id']}&i="
+                "evidence": [{"name": b["indicator"], "packets": b["packets"], "url": f"api/evidence?d={b['device_id']}&i="
                               + urllib.parse.quote(b["indicator"])} for b in self.store.q(
                     f"SELECT * FROM evidence WHERE device_id=? AND indicator IN ({','.join('?' * len(indicators)) or 'NULL'})",
                     dev.get("id"), *indicators)]}
@@ -620,6 +623,8 @@ class Api:
             out = []
             for f in fields:
                 path, kind = f[0], f[1]
+                if path == "general.update_check" and updates.managed():
+                    continue
                 v = config.get_path(cfg, path)
                 if path.endswith(".enabled"):
                     section = config.get_path(cfg, path.rsplit(".", 1)[0])
@@ -756,6 +761,25 @@ class Api:
         job.update(result)
         app.restart()  # capture back on
 
+    def get_transfer(self, q):
+        st = self.app.transfer.state
+        return {"running": st["running"], "error": self.text(st["error"]) if st["error"] else ""}
+
+    def post_transfer(self, b):
+        """Takes over the data of another installation; replaces everything here."""
+        try:
+            address = transfer.base_url(str(b.get("address", ""))[:300])
+        except transfer.TransferError as e:
+            raise ApiError(e.key) from e
+        self.app.transfer.start(address, str(b.get("password", ""))[:500])
+        return {"run": self.app.run_id}
+
+    def post_resume(self, b):
+        """This installation works again, after another one had taken over."""
+        self.store.set("moved", False)
+        self.app.restart()
+        return {"run": self.app.run_id}
+
     def get_fritzfilter(self, q):
         ff = self.app.policy.module("fritzfilter")
         if not ff:
@@ -786,13 +810,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype if "pcap" in ctype else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store" if ctype == "application/json" else "no-cache")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", CSP.format(frame="'self'" if self.ingress else "'none'"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+    @property
+    def ingress(self):
+        """Path under which Home Assistant shows the interface in its own page, otherwise empty."""
+        path = self.headers.get("X-Ingress-Path", "") if updates.managed() else ""
+        return path if re.fullmatch(r"/[A-Za-z0-9_/-]+", path) else ""
 
     def authed(self):
         c = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
@@ -855,6 +885,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.login(body)
         if self.path == "/api/setup":
             return self.first_setup(body)
+        if self.path in ("/api/export", "/api/handover"):
+            return self.move(body)
         if self.path == "/api/logout":
             c = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
             if c:
@@ -919,15 +951,57 @@ class Handler(BaseHTTPRequestHandler):
         log.info("set up in the browser")
         self.start_session()
 
-    def login(self, body):
+    def wrong_password(self, body):
+        """Answers and returns True unless the password is right."""
         stored = self.server.password()
         if not stored:
-            return self.error(409, "err.no_password")
-        if self.too_many():
+            self.error(409, "err.no_password")
+        elif self.too_many():
+            self.error(429, "err.too_many_tries")
+        elif not check_password(str(body.get("password", ""))[:500], stored):
+            self.error(403, "err.wrong_password")
+        else:
+            with self.server.lock:
+                self.server.tries.pop(self.client_address[0], None)
+            return False
+        return True
+
+    def login(self, body):
+        if not self.wrong_password(body):
+            self.start_session()
+
+    def move(self, body):
+        """For the installation that takes over. The data contains the passwords of the FRITZ!Box and the mailbox, so a
+        session is not enough: the password is asked for each time."""
+        app = self.server.api.app
+        if self.wrong_password(body):
+            return
+        if self.path == "/api/handover":
+            app.store.set("moved", True)
+            log.info("another installation took over, pausing")
+            self.reply(200, {})
+            return app.restart()
+        if not self.server.exporting.acquire(blocking=False):
             return self.error(429, "err.too_many_tries")
-        if not check_password(str(body.get("password", ""))[:500], stored):
-            return self.error(403, "err.wrong_password")
-        self.start_session()
+        path = transfer.temp_name(app.data_dir)
+        try:
+            transfer.pack(app, path)
+            with open(path, "rb") as f:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.send_header("Content-Length", str(os.path.getsize(path)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header(transfer.VERSION_HEADER, __version__)
+                self.send_header(transfer.RUN_HEADER, app.run_id)
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
+        except (OSError, sqlite3.Error) as e:
+            log.warning("data could not be handed over: %s", e)
+            self.close_connection = True
+        finally:
+            self.server.exporting.release()
+            if os.path.exists(path):
+                os.remove(path)
 
     def start_session(self):
         srv, ip = self.server, self.client_address[0]
@@ -937,7 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
             srv.sessions[srv.key(token)] = time.time() + SESSION
         srv.save()
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-        self.reply(200, {}, extra=[("Set-Cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+        self.reply(200, {}, extra=[("Set-Cookie", f"{COOKIE}={token}; Path={self.ingress}/; HttpOnly; SameSite=Strict; "
                                                   f"Max-Age={SESSION}{secure}")])
 
 
@@ -948,6 +1022,7 @@ class Server(ThreadingHTTPServer):
         w = app.cfg["web"]
         super().__init__((w["listen"], w["port"]), Handler)
         self.api, self.store, self.lock, self.tries = Api(app), app.store, threading.Lock(), {}
+        self.exporting = threading.Lock()
         self.sessions = {k: v for k, v in self.store.get("sessions", {}).items() if v > time.time()}
         if code := setup_code(app):
             log.info("not set up yet: open the web interface and enter the setup code %s", code)

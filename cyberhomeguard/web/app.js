@@ -45,7 +45,7 @@ function label(v) {
 function savedLang() { try { return localStorage.getItem("chg.lang"); } catch { return null; } }
 async function loadLang(lang) {
   LANG = LANGS[lang] ? lang : "en";
-  try { CAT = await (await fetch(`/i18n/${LANG}.json`)).json(); } catch { CAT = {}; }
+  try { CAT = await (await fetch(`i18n/${LANG}.json`)).json(); } catch { CAT = {}; }
   document.documentElement.lang = LANG;
   document.title = "CyberHomeGuard";
 }
@@ -87,7 +87,7 @@ async function api(path, body) {
   let r;
   const headers = { "X-Lang": LANG };
   try {
-    r = await fetch("/api/" + path, body === undefined ? { headers } : {
+    r = await fetch("api/" + path, body === undefined ? { headers } : {
       method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-CyberHomeGuard": "1" }, body: JSON.stringify(body) });
   } catch { throw new Error(T("ui.unreachable")); }
   const data = await r.json().catch(() => ({}));
@@ -321,7 +321,8 @@ function delta(now, old) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const OPT = { en: "English", de: "Deutsch", pl: "Polski", starttls: "STARTTLS", ssl: "SSL/TLS" };
 const HINT = { "module.fritzbox.host": "192.168.178.1", "module.mail.server": "mail.example.org", "module.mail.from": "cyberhomeguard@example.org",
-  "module.mail.to": "you@example.org", "module.adguard.url": "http://192.168.178.53", "web.address": location.origin };
+  "module.mail.to": "you@example.org", "module.adguard.url": "http://192.168.178.53", // inside Home Assistant the page has the address of Home Assistant, but links in mails need the own one
+  "web.address": location.pathname === "/" ? location.origin : `http://${location.hostname}:8090` };
 function cfgFields(section, only) {
   const inputs = {};
   const rows = section.fields.filter(f => !only || only.includes(f.path)).map(f => {
@@ -344,7 +345,7 @@ async function waitRestart(run) {  // until the service answers that is not the 
   toast(T("ui.restarting"));
   for (let i = 0; i < 90; i++) {
     await sleep(1000);
-    try { const r = await (await fetch("/health", { cache: "no-store" })).json(); if (r.ok && r.run !== run) return true; } catch {}
+    try { const r = await (await fetch("health", { cache: "no-store" })).json(); if (r.ok && r.run !== run) return true; } catch {}
   }
   return false;
 }
@@ -385,8 +386,39 @@ async function startFritzTest() {
 
 function updateNote(s) {
   if (!s.update) return null;
-  return h("div.notice", {}, T("ui.update", { v: s.update, now: s.version }), " ", h("code", {}, "git pull && sudo ./install.sh"), " ",
-    h("a", { href: "https://github.com/bartlomiejwulff/CyberHomeGuard/blob/main/CHANGELOG.md", target: "_blank", rel: "noopener noreferrer" }, T("ui.whats_new")));
+  return h("div.notice", {}, T("ui.update", { v: s.update, now: s.version }), " ", h("code", {}, s.update_command), " ",
+    h("a", { href: "https://github.com/bartlomiejwulff/CyberHomeGuard/releases", target: "_blank", rel: "noopener noreferrer" }, T("ui.whats_new")));
+}
+
+function movedNote(s) {
+  return s.moved && h("div.notice", {}, T("ui.moved"), " ", h("button.linkbtn", { onclick: async () => {
+    if (!await ask({ title: T("ui.moved_resume"), text: T("ui.moved_resume_text"), ok: T("ui.moved_resume") })) return;
+    try { await waitRestart((await api("resume", {})).run); } catch (e) { toast(e.message); }
+    refresh(true); } }, T("ui.moved_resume")));
+}
+function transferBox() {  // take over the data of another installation
+  const address = h("input", { type: "text", placeholder: "192.168.178.50", spellcheck: "false", autocomplete: "off" });
+  const pw = h("input", { type: "password", autocomplete: "off" }), out = h("p.small.muted", { role: "status" });
+  const btn = h("button.btn", { onclick: async () => {
+    if (!await ask({ title: T("ui.transfer"), text: T("ui.transfer_q"), ok: T("ui.transfer_start") })) return;
+    btn.disabled = true; out.className = "small muted"; out.textContent = T("ui.transfer_running");
+    try {
+      const { run } = await api("transfer", { address: address.value, password: pw.value });
+      for (;;) {
+        await sleep(2000);
+        let now;
+        try { now = await (await fetch("health", { cache: "no-store" })).json(); } catch { continue; }  // starting anew
+        if (now.run !== run) break;
+        const t = await api("transfer");
+        if (t.error) throw new Error(t.error);
+      }
+      S.tab = "overview"; S.step = null; history.replaceState(pos(), "", "#overview");
+      toast(T("ui.transfer_done")); login(true);
+    } catch (e) { if (e.message !== "logged-out") { out.className = "err"; out.textContent = e.message; btn.disabled = false; } }
+  } }, T("ui.transfer_start"));
+  return h("details.cfg", {}, h("summary", {}, T("ui.transfer")), h("p.small.muted", {}, T("ui.transfer_text")),
+    h("label.field", {}, h("span", {}, T("ui.transfer_address")), address),
+    h("label.field", {}, h("span", {}, T("ui.transfer_password")), pw), out, h("div.acts", {}, btn));
 }
 
 function goSystem(part) { S.part = part; go("system"); }
@@ -398,8 +430,8 @@ const views = {
     const source = s.modules.some(m => m.name !== "mail" && m.name !== "webhook");
     const stale = s.capture && Date.now() / 1000 - s.last_packet > 120 && Date.now() / 1000 - s.since > 60;
     return [h("div.top", {}, h("h1", {}, T("ui.overview")), rangePicker()), modeBar(),
-      updateNote(s),
-      !source && h("div.notice", {}, T("ui.no_source")),
+      updateNote(s), movedNote(s),
+      !source && !s.moved && h("div.notice", {}, T("ui.no_source")),
       stale && h("div.notice", {}, s.last_packet ? T("ui.no_packets", { when: when(s.last_packet) }) + " " : T("ui.no_packets_yet") + " ",
         s.fault ? s.fault.replace(/[.?]?$/, m => (m || ".") + " ") : "",
         h("button.linkbtn", { onclick: () => goSystem("settings") }, T("ui.check_modules"))),
@@ -605,7 +637,7 @@ const views = {
       const f = cfgFields(sec("fritzbox"), ["module.fritzbox.host", "module.fritzbox.user", "module.fritzbox.password"]);
       body = [h("p.intro", {}, T("ui.setup_fritz_text")), h("ol.small", {}, h("li", {}, T("ui.setup_fritz_1")), h("li", {}, T("ui.setup_fritz_2"))),
         f.rows, out, h("div.acts", {}, h("button.btn", { onclick: resultLine(out, () => fritzCheck(f.values())()) }, T("ui.check_connection")),
-          h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) to("test"); } }, T("ui.save_next")))];
+          h("button.btn.main", { onclick: async () => { if (await saveConfig(f.values())) to("test"); } }, T("ui.save_next"))), transferBox()];
     } else if (step === "test") {
       const t = c.fritztest;
       body = [h("p.intro", {}, T("ui.setup_test_text")), fritzTestBox(t, async iface => { if (await saveConfig({ "module.fritzbox.interface": iface })) to("mail"); }),
@@ -643,6 +675,7 @@ const views = {
           m.name === "mail" && h("div.acts", {}, h("button.btn", { onclick: () => act("testmail", {}, T("ui.test_sent")) }, T("ui.send_test")))))) : h("p.empty", {}, T("ui.no_modules"))),
         await settingsCard(),
         s.modules.some(m => m.name === "fritzfilter") && await fritzfilterCard(),
+        h("section.card", {}, h("header", {}, h("h2", {}, T("ui.transfer_title"))), transferBox()),
         updateNote(s),
         h("p.small.muted", {}, T("ui.version", { v: s.version, since: when(s.since), packets: nf(s.packets, 0), dns: nf(s.dns, 0) })),
         h("div.acts", {}, langPicker(), h("button.btn", { onclick: logout }, T("ui.logout"))))];
@@ -768,7 +801,7 @@ async function logout() { try { await api("logout", {}); } catch {} login(true);
 
 function shell() {
   const cur = S.tab === "device" ? "devices" : S.tab === "incident" ? "alerts" : S.tab;
-  return h("nav", { "aria-label": T("ui.areas") }, h("div.logo", {}, h("img", { src: "/icon.svg", alt: "" }), "CyberHomeGuard"),
+  return h("nav", { "aria-label": T("ui.areas") }, h("div.logo", {}, h("img", { src: "icon.svg", alt: "" }), "CyberHomeGuard"),
     TABS.map(([k, t, d]) => h("button.tab", { "aria-current": cur === k ? "page" : null, onclick: () => go(k) },
       svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d })), h("span", {}, T(t)),
       k === "alerts" && S.status.new ? h("span.badge", { "aria-label": T("ui.n_open", { n: S.status.new }) }, S.status.new > 99 ? "99+" : String(S.status.new)) : null)),
@@ -796,7 +829,7 @@ function login(ready) {
   S.status = null;
   if (ready !== undefined) configured = ready;
   const pw = h("input", { type: "password", autocomplete: "current-password", required: true }), err = h("p.err", { role: "alert" });
-  $("#root").replaceChildren(h("div.login", {}, h("img", { src: "/icon.svg", alt: "" }), h("h1", {}, "CyberHomeGuard"),
+  $("#root").replaceChildren(h("div.login", {}, h("img", { src: "icon.svg", alt: "" }), h("h1", {}, "CyberHomeGuard"),
     configured === false ? setupForm()
       : h("form", { onsubmit: async e => { e.preventDefault(); err.textContent = "";
           try { await api("login", { password: pw.value }); refresh(true); } catch (x) { err.textContent = x.message; pw.select(); } } },

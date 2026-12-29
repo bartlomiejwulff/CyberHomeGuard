@@ -1,5 +1,5 @@
 name: tests
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -18,3 +18,13 @@ jobs:
         with:
           node-version: 20
       - run: node --check cyberhomeguard/web/app.js
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image for Home Assistant builds, starts and answers
+        run: |
+          docker build -t chg -f homeassistant/cyberhomeguard/Dockerfile .
+          docker run -d --name chg --init --network host chg
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8090/health && exit 0; sleep 1; done
+          docker logs chg; exit 1

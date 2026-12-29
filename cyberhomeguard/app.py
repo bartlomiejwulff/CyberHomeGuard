@@ -15,6 +15,7 @@ from .registry import LocalNets, Registry
 from .rules import RANK, RULES, Rules, alert_view
 from .store import Store, day_start, local_day
 from .threats import Threats
+from .transfer import Transfer
 from .updates import Updates
 
 log = logging.getLogger("cyberhomeguard")
@@ -42,8 +43,11 @@ class App:
         self.engine = Engine(self.store, self.registry, self.nets, self.rules, self.threats)
         self.engine.store_dir = self.data_dir
         self.modules, self.stopping, self._dom = [], threading.Event(), (0, set())
-        self.updates = Updates(self)
+        self.updates, self.transfer = Updates(self), Transfer(self)
+        self.moved = bool(self.store.get("moved"))  # another installation took over: this one only keeps its data
         for name, mc in cfg["module"].items():
+            if self.moved and name != "dns":  # devices may use the own DNS server; without it they have no internet
+                continue
             if mc.get("enabled", True):
                 try:
                     self.modules.append(module.load(name, mc, self))

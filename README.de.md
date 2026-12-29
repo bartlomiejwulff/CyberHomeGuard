@@ -54,6 +54,20 @@ dann aber eher Pakete, und das WLAN ist stärker ausgelastet.
 Mindestens 1 Kern, 512 MB RAM, 8 GB Speicher und Python 3.11 oder neuer (bei Raspberry Pi OS und Debian 12/13 schon
 dabei). Die Datenbank schreibt laufend: Beim Raspberry Pi lieber eine gute Speicherkarte (A2) oder eine USB-SSD nehmen.
 
+### Mit Home Assistant
+
+Mit Home Assistant OS (Raspberry Pi 4/5, Home Assistant Green, Mini-PC, VM) brauchst du keinen weiteren Rechner und
+keine Kommandozeile. FRITZ!Box und Home Assistant müssen im selben Netz sein.
+
+[![Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbartlomiejwulff%2FCyberHomeGuard)
+
+1. Auf den Knopf klicken oder im App-Store (früher Add-ons) von Home Assistant
+   `https://github.com/bartlomiejwulff/CyberHomeGuard` als Repository hinzufügen.
+2. CyberHomeGuard installieren und starten. Der Einrichtungscode steht unter „Protokoll“.
+3. „Automatische Updates“ einschalten: Dann installiert Home Assistant neue Versionen selbst.
+
+Mehr in der [Anleitung der App](homeassistant/cyberhomeguard/DOCS.md#deutsch). Der Rest dieses Kapitels gilt für alle anderen Rechner.
+
 ### Raspberry Pi vorbereiten
 
 Wer schon einen Linux-Rechner hat, springt zum nächsten Abschnitt.
@@ -82,9 +96,12 @@ mit Dateien arbeitet: `cyberhomeguard config` bearbeitet `/etc/cyberhomeguard/co
 Was in der Oberfläche eingestellt wurde, gilt vor der Datei. Auf der Kommandozeile macht `cyberhomeguard test-fritzbox`
 denselben Test wie der Assistent (vorher den Dienst stoppen); er überträgt etwa 175 MB von und zu speed.cloudflare.com.
 
-Zum Aktualisieren im CyberHomeGuard-Ordner `git pull && sudo ./install.sh` ausführen. Gibt es eine neue Version, sagen
-es die Oberfläche und eine Mail. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
+Gibt es eine neue [Version](https://github.com/bartlomiejwulff/CyberHomeGuard/releases), sagen es die Oberfläche und eine
+Mail und zeigen den Befehl dafür, z. B. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` im CyberHomeGuard-Ordner. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
 Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.
+
+**Umziehen oder entfernen.** Eine neue Installation übernimmt alles von einer anderen: System > Einstellungen > Umzug oder
+bei der Einrichtung. `sudo ./uninstall.sh` entfernt CyberHomeGuard und fragt, ob auch Einstellungen und Aufzeichnungen weg sollen.
 
 **Von Heimwächter?** `install.sh` findet die alte Installation und übernimmt Konfiguration, Datenbank, Passwort und
 Belege. Die alte Installation wird angehalten, bleibt aber erhalten, du kannst also zurück. Befehle heißen jetzt

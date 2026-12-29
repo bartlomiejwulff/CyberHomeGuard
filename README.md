@@ -53,6 +53,20 @@ more likely to go missing, and the Wi-Fi gets busier.
 At least 1 core, 512 MB RAM, 8 GB storage and Python 3.11 or newer (included in Raspberry Pi OS and Debian 12/13). The
 database writes all the time: on a Raspberry Pi, better use a good memory card (A2) or a USB SSD.
 
+### With Home Assistant
+
+If you have Home Assistant OS (Raspberry Pi 4/5, Home Assistant Green, mini PC, VM), you need no other computer and no
+command line. FRITZ!Box and Home Assistant must be in the same network.
+
+[![Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbartlomiejwulff%2FCyberHomeGuard)
+
+1. Click the button, or add `https://github.com/bartlomiejwulff/CyberHomeGuard` as a repository in the app store
+   (formerly add-ons) of Home Assistant.
+2. Install and start CyberHomeGuard. The setup code is under “Log”.
+3. Switch on “Auto update”: Home Assistant then installs new versions by itself.
+
+More in the [documentation of the app](homeassistant/cyberhomeguard/DOCS.md). The rest of this chapter is for all other computers.
+
 ### Preparing a Raspberry Pi
 
 If you already have a Linux computer, skip to the next section.
@@ -81,9 +95,12 @@ files: `cyberhomeguard config` edits `/etc/cyberhomeguard/config.toml`, checks i
 interface takes precedence over the file. On the command line, `cyberhomeguard test-fritzbox` runs the same test as
 the assistant (stop the service first); it transfers about 175 MB to and from speed.cloudflare.com.
 
-To update: `git pull && sudo ./install.sh` in the CyberHomeGuard folder. The interface and a mail tell you when there
-is a new version. To look first: `cyberhomeguard demo --port 8091` shows the interface
+The interface and a mail tell you when there is a new [version](https://github.com/bartlomiejwulff/CyberHomeGuard/releases)
+and show the command for it, e.g. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` in the CyberHomeGuard folder. To look first: `cyberhomeguard demo --port 8091` shows the interface
 with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.
+
+**Moving or removing.** A new installation takes over everything from another one: System > Settings > Moving, or during the
+setup. `sudo ./uninstall.sh` removes CyberHomeGuard and asks whether settings and recordings should go too.
 
 **Coming from Heimwaechter?** `install.sh` finds the old installation and takes over configuration, database,
 password and evidence files. The old installation is stopped but left in place, so you can go back.

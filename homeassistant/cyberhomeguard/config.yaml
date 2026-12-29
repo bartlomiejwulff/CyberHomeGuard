@@ -1,0 +1,25 @@
+# App (add-on) for Home Assistant. The image is built by .github/workflows/release.yml.
+# version must be the one in cyberhomeguard/__init__.py: Home Assistant offers the update when it changes here.
+name: CyberHomeGuard
+version: "0.9.19"
+slug: cyberhomeguard
+description: Shows which device in the home network behind a FRITZ!Box talks to where, and reports anything suspicious
+url: https://github.com/bartlomiejwulff/CyberHomeGuard
+image: ghcr.io/bartlomiejwulff/cyberhomeguard
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+# Own address, IPv6 neighbours and the block list for the FRITZ!Box only work in the network of the host
+host_network: true
+ingress: true
+ingress_port: 8090
+panel_icon: mdi:shield-home
+panel_title: CyberHomeGuard
+webui: http://[HOST]:[PORT:8090]
+watchdog: http://[HOST]:[PORT:8090]/health
+# The database is written all the time: stop for a moment so that the copy is complete
+backup: cold
+options: {}
+schema: {}
