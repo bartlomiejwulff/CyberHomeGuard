@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.14
+- Better recognition of the device category. Many more names are understood (vacuum robots, printers, heating, solar, NAS, consoles, phones by model), also with umlauts and spaces. If the name says nothing, the vendor of the MAC address counts, and after two days the services a device talks to (e.g. the update server of a TV).
+- Fixed wrong matches: "Jonas-PC" was a server because of "nas", a Nintendo Switch a network switch, "Worx-Landroid" a phone, and the placeholder names of the FRITZ!Box such as "PC-192-168-178-21" a computer.
+- In doubt a device stays "unknown", which is watched. The traffic alone never leads to a category that is watched less, and devices with a private MAC address (phones) are never classified by it.
+- The device page shows the vendor and how the category was found. "Automatic" can be chosen again after setting a category by hand; a name given in CyberHomeGuard counts too.
+- When updating: categories chosen by hand stay. All others are determined again, so devices that were "unknown" may now fall under the rules of their category, including content analysis if it is on for that category.
+
 ## 0.9.13
 - Removed: HTTPS to the FRITZ!Box (new in 0.9.11). In practice encrypting the capture cost far too much computing power. Login, TR-064 and capture use HTTP again as before 0.9.11. Nothing to do when updating: if the option was on, the saved setting (also `https = true` in `config.toml`) is ignored, and an address with `https://` is asked over HTTP.
 

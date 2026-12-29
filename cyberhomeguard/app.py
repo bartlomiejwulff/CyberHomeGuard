@@ -104,6 +104,8 @@ class App:
         self._every(15, lambda: self.policy.tick(time.time()), "blocks")
         self._every(20, self.registry.resolve_neighbours, "neighbours")
         self._every(900, self.registry.reverse_names, "names")
+        self._every(3600, self.registry.classify_all, "categories")
+        self.registry.classify_all()
         self._every(3600, self.nets.refresh, "networks")
         self._every(21600, lambda: self._cleanup(g), "cleanup")
         self._every(300, self.maybe_report, "report")
