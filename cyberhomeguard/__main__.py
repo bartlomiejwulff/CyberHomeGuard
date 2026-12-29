@@ -102,7 +102,8 @@ def main():
             print("The FRITZ!Box was told to stop all captures. Stuck ones are sometimes only freed after "
                   "about 16 minutes or a restart.")
             return 0
-        app = App(cfg)
+        # "check" names mistakes; everything else runs on, so that they can be corrected in the web interface
+        app = App(cfg, tolerant=a.command != "check")
     except (config.ConfigError, ValueError, KeyError, OSError, ImportError) as e:
         print(f"configuration: {e}", file=sys.stderr)
         return 2

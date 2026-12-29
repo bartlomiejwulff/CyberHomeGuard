@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.17
+Blocking
+- A blocked domain is now blocked for all devices, in every module that can do it at the same time (AdGuard, DNS filter of the FRITZ!Box, own DNS server). Existing blocks per device are converted when updating; the longest one per domain counts. Blocks also reach a module that is switched on later, and are removed from AdGuard when it is switched off.
+- Cutting a whole device off from the internet has its own switch (System > Blocks) and is **off by default**. Without it, such blocks are neither proposed nor made. Device blocks that already exist stay until released.
+- Because a domain block now hits everybody, only list-based rules (known threat, tracker) do it automatically. Other rules set to "Block automatically" propose it.
+- "Never block" is now "Never block internet": it protects a device from being cut off, not from blocked domains.
+- All blocking modes of AdGuard are understood, including a custom IP address and NXDOMAIN. Before, these could lead to a false "Known threat" or "Random domain names".
+
+Fixed
+- Saving incomplete settings (e.g. e-mail without a server) stopped the service for good. Such settings are now refused, and a module with incomplete settings no longer keeps the web interface from starting.
+- A new critical alert on a device was not mailed as long as an older one of the same rule had not been looked at, up to seven days.
+- Alerts waiting to be mailed or sent to a webhook were lost on a restart, a webhook alert also on any error.
+- A device that is away could take over traffic of the device that now has its address.
+- An accepted contact with a listed address could be overwritten by an unanswered one shortly after.
+- Unanswered knocking from the internet no longer violates the strict list.
+- Many normal connections to a web service (ports 80, 443) no longer count as password guessing so quickly.
+- Rating an incident as harmless also answers its open proposals; a second proposal for the same target no longer fails with "already blocked".
+- The address of the list for the FRITZ!Box is the one the box can reach, not that of a VPN or container network.
+- "Saved and active" appears only once the service has really restarted.
+
 ## 0.9.16
 - Fix: on the device page, a long list of outgoing TCP ports under "Normal behaviour" ran out of the card and made the whole page too wide, on phones and on large screens. The list now wraps.
 

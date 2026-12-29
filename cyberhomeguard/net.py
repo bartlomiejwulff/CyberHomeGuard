@@ -51,6 +51,18 @@ def addresses(host):
         return set()
 
 
+def source_ip(host):
+    """Own IPv4 address used to reach a host, or None. With Docker or a VPN a computer has several; the FRITZ!Box can
+    only reach this one. Connecting a UDP socket sends nothing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((bare_host(host), 9))
+            ip = s.getsockname()[0]
+    except (OSError, UnicodeError):
+        return None
+    return None if ip.startswith(("127.", "0.")) else ip
+
+
 def router_ips(cfg):
     """All addresses under which the router may appear: the gateways and the FRITZ!Box from the configuration."""
     host = ((cfg.get("module") or {}).get("fritzbox") or {}).get("host", "")

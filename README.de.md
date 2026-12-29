@@ -27,7 +27,14 @@ eine neue Version gibt (in den Einstellungen abschaltbar). Oberfläche auf Deuts
 | Automatisch sperren | nein | nur bei Regeln, die du darauf stellst |
 
 Zurück auf Monitor hebt alle Sperren auf. Beim Wechsel auf Action werden vorhandene Alarme nur zu Vorschlägen.
-Geräte mit „Nie sperren“ bleiben unangetastet. Mehr als fünf automatische Sperren pro Stunde gibt es nicht.
+
+- **Domains** werden für alle Geräte gesperrt, und zwar überall, wo es eingerichtet ist: AdGuard Home, DNS-Filter der
+  FRITZ!Box, eigener DNS-Server. Automatisch geht das nur bei Regeln mit Listen (bekannte Bedrohungen, Tracker), andere
+  schlagen es vor.
+- **Ganze Geräte** trennt die FRITZ!Box vom Internet. Dafür gibt es unter System einen eigenen Schalter, der ab Werk aus
+  ist. Geräte mit „Internet nicht sperren“ bleiben unangetastet.
+
+Mehr als fünf automatische Sperren pro Stunde gibt es nicht.
 
 ## Installation
 
@@ -193,14 +200,14 @@ Netzbetreiber und Land kommen aus der Datenbank von [iptoasn.com](https://iptoas
 |---|---|---|
 | fritzbox | Mitschnitt, Geräteliste, ganze Geräte sperren | eine Datenquelle ist Pflicht |
 | interface | Mitschnitt am Mirror-Port eines Switches | Alternative |
-| dns | eigener DNS-Server: Abfragen sehen, Domains je Gerät sperren, Sperrlisten | optional |
+| dns | eigener DNS-Server: Abfragen sehen, Domains sperren, Sperrlisten | optional |
 | adguard | dasselbe über ein vorhandenes AdGuard Home | optional |
 | threats | Bedrohungslisten laden, auch ohne Eintrag aktiv | optional |
 | mail | Alarme und Berichte | optional |
 | webhook | Alarme als JSON, z. B. für Home Assistant | optional |
 | fritzfilter | Domains über den DNS-Filter der FRITZ!Box sperren (FRITZ!OS 8.50+), für alle Geräte | optional |
 
-Einzelne Domains sperren geht mit `dns`, `adguard` oder `fritzfilter`. Ist AdGuard Home als Upstream der FRITZ!Box eingetragen (die Geräte fragen die Box), sieht AdGuard nur die Box; CyberHomeGuard erkennt das und sperrt dann für alle Geräte statt für eines. Mit `fritzfilter` stellt CyberHomeGuard eine kleine Liste der gesperrten Domains unter seiner eigenen Adresse bereit; die FRITZ!Box holt sie als eine ihrer DNS-Filterlisten ab. Unter System > FRITZ!Box-DNS-Filter prüft CyberHomeGuard, ob deine Box den Filter hat, und zeigt, wie man die Liste einmalig einbindet. Auf Wunsch enthält sie zusätzlich die komplette Liste HaGeZi Pro (Werbung, Tracking; `hagezi_pro`) und erkannte Bedrohungen (`add_detected`), beides nur im Modus Action. Grenze ist der interne Speicher der Box: Beim Aktualisieren braucht sie kurz etwa das Doppelte der Listengröße. Eigene Module: von `cyberhomeguard.module.Module` ableiten
+Einzelne Domains sperren geht mit `dns`, `adguard` oder `fritzfilter`. Ist AdGuard Home als Upstream der FRITZ!Box eingetragen (die Geräte fragen die Box), sieht AdGuard nur die Box; CyberHomeGuard erkennt das und nimmt aus dem Mitschnitt, welches Gerät gefragt hat. Welcher Sperrmodus in AdGuard eingestellt ist, spielt keine Rolle. Mit `fritzfilter` stellt CyberHomeGuard eine kleine Liste der gesperrten Domains unter seiner eigenen Adresse bereit; die FRITZ!Box holt sie als eine ihrer DNS-Filterlisten ab. Unter System > FRITZ!Box-DNS-Filter prüft CyberHomeGuard, ob deine Box den Filter hat, und zeigt, wie man die Liste einmalig einbindet. Auf Wunsch enthält sie zusätzlich die komplette Liste HaGeZi Pro (Werbung, Tracking; `hagezi_pro`) und erkannte Bedrohungen (`add_detected`), beides nur im Modus Action. Grenze ist der interne Speicher der Box: Beim Aktualisieren braucht sie kurz etwa das Doppelte der Listengröße. Eigene Module: von `cyberhomeguard.module.Module` ableiten
 und mit `[module.name]` und `class = "paket.datei:Klasse"` einbinden.
 
 ## Was es nicht kann

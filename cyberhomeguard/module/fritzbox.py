@@ -220,6 +220,7 @@ class Client:
         # offline: internet use is blocked in the box (by hand, by an access profile or by us); its answers stay inside
         return [{"ip": i.findtext("IPAddress"), "mac": i.findtext("MACAddress"),
                  "name": i.findtext("X_AVM-DE_FriendlyName") or i.findtext("HostName"),
+                 "active": i.findtext("Active") != "0",
                  "offline": i.findtext("X_AVM-DE_WANAccess") == "denied" or i.findtext("X_AVM-DE_Disallow") == "1"}
                 for i in root.iter("Item")]
 

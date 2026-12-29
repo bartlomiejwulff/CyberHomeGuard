@@ -16,6 +16,10 @@ def ip_str(raw):
     return str(ipaddress.ip_address(bytes(raw)))
 
 
+def ip_raw(text):
+    return ipaddress.ip_address(text).packed
+
+
 def mac_str(raw):
     return raw if isinstance(raw, str) else ":".join(f"{b:02x}" for b in raw)
 
@@ -108,13 +112,14 @@ class Registry:
         return bool(h and h.get("offline"))
 
     def update_hosts(self, hosts, now=None):
-        """hosts: list of dict(ip, mac, name) from an inventory module."""
+        """hosts: list of dict(ip, mac, name) from an inventory module. With active=False the device is away; its last
+        address may belong to another device by now."""
         with self.lock:
             for h in hosts:
                 if h.get("mac"):
                     mac = h["mac"].lower()
                     self.hosts[mac] = h
-                    if h.get("ip"):
+                    if h.get("ip") and h.get("active", True):
                         self.arp[h["ip"]] = mac
                     dev = self.store.one("SELECT * FROM device WHERE key=?", mac)
                     if dev and h.get("name") and dev["hostname"] != h["name"]:

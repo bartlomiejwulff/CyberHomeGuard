@@ -9,8 +9,9 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from ..i18n import ref, t
-from . import Module, secret
+from . import Module, Outbox, secret
 
+KEEP = 7 * 86400  # older alerts that could not be sent are no news any more
 _RANK = {"critical": 0, "warning": 1, "info": 2}
 
 
@@ -39,7 +40,7 @@ class Mail(Module):
 
     def __init__(self, name, cfg, app):
         super().__init__(name, cfg, app)
-        self.queue, self.sent = [], []
+        self.queue, self.sent = Outbox(app.store, "mail_queue", KEEP), []
         for k in ("server", "from", "to"):
             if not cfg.get(k):
                 raise ValueError(f"[module.mail] '{k}' is missing")
@@ -49,8 +50,7 @@ class Mail(Module):
         return self.app.lang
 
     def alert(self, a):
-        if len(self.queue) < 500:
-            self.queue.append((time.time(), a))
+        self.queue.add(a)
 
     def run(self):
         self.ready, self.status = True, ref("mail.ready", to=self.recipients())
@@ -64,7 +64,7 @@ class Mail(Module):
                 continue
             batch = self.queue[:]
             self.send(*self.compose([a for _, a in batch]))  # on error the queue stays
-            del self.queue[:len(batch)]
+            self.queue.drop(len(batch))
             self.sent.append(time.time())
             self.status = ref("mail.sent", time=time.strftime("%Y-%m-%d %H:%M"))
 

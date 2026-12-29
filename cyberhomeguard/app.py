@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import secrets
 import sys
 import threading
 import time
@@ -17,16 +18,19 @@ from .threats import Threats
 from .updates import Updates
 
 log = logging.getLogger("cyberhomeguard")
+CRITICAL_AGAIN = 3600
 
 
 class App:
-    def __init__(self, cfg, db=None):
+    def __init__(self, cfg, db=None, tolerant=False):
+        """tolerant: a module with incomplete settings is left out instead of stopping everything."""
         self.data_dir = cfg["general"]["data_dir"]
         self.store = Store(db or f"{self.data_dir}/cyberhomeguard.db")
         self.file_cfg = cfg  # as in config.toml; the web interface can override parts of it
         cfg = config.apply_overlay(cfg, self.store.get("config", {}))
         g = cfg["general"]
         self.cfg, self.lang = cfg, g.get("language", "en")
+        self.run_id = secrets.token_hex(4)  # tells the web interface when the restart is through
         self.restart_hook = None  # tests and the demo replace the restart
         self.nets = LocalNets(cfg["network"]["local_nets"])
         self.policy, self.threats = Policy(self.store), Threats(self.store, cfg["detection"]["proxies"])
@@ -37,11 +41,16 @@ class App:
         self.rules.is_proxy, self.rules.ignored = self.threats.is_proxy, self.threats.ignored
         self.engine = Engine(self.store, self.registry, self.nets, self.rules, self.threats)
         self.engine.store_dir = self.data_dir
-        self.modules, self.stopping, self._dom = [], threading.Event(), (0, {})
+        self.modules, self.stopping, self._dom = [], threading.Event(), (0, set())
         self.updates = Updates(self)
         for name, mc in cfg["module"].items():
             if mc.get("enabled", True):
-                self.modules.append(module.load(name, mc, self))
+                try:
+                    self.modules.append(module.load(name, mc, self))
+                except (ValueError, KeyError, OSError) as e:
+                    if not tolerant:
+                        raise
+                    self.modules.append(module.Broken(name, mc, self, e))
         self.policy.modules, self.policy.notify = self.modules, self.notify
 
     def _cleanup(self, g):
@@ -55,7 +64,10 @@ class App:
         """Passes an alert to the notifying modules, with texts in the configured language."""
         a, lang = alert_view(self.store, aid), self.lang
         if a["incident"] != a["id"]:  # part of a running incident: only report if it gets worse
-            head = self.store.q("SELECT level FROM alert WHERE incident=? AND id<>? AND mailed=1", a["incident"], aid)
+            # A further critical finding is news again after an hour, even if the first one was never looked at
+            since = a["ts"] - CRITICAL_AGAIN if a["level"] == "critical" else 0
+            head = self.store.q("SELECT level FROM alert WHERE incident=? AND id<>? AND mailed=1 AND ts>?",
+                                a["incident"], aid, since)
             if head and RANK.get(a["level"], 9) >= min(RANK.get(h["level"], 9) for h in head):
                 return
         a["details"] = json.loads(a.get("details") or "{}")
@@ -88,12 +100,10 @@ class App:
                     log.warning("%s: %s", m.title, e)
 
     def domain_blocks(self):
-        """{device: {domains}} for the own DNS server, cached for one second."""
+        """Blocked domains for the own DNS server, cached for one second."""
         ts, data = self._dom
         if time.monotonic() - ts > 1:
-            data = {}
-            for b in self.store.q("SELECT device_id, domain FROM block WHERE module='dns' AND state='active'"):
-                data.setdefault(b["device_id"], set()).add(b["domain"])
+            data = self.policy.domains()
             self._dom = (time.monotonic(), data)
         return data
 
