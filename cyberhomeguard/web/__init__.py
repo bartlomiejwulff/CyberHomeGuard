@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 import urllib.parse
@@ -1026,6 +1027,14 @@ class Server(ThreadingHTTPServer):
         self.sessions = {k: v for k, v in self.store.get("sessions", {}).items() if v > time.time()}
         if code := setup_code(app):
             log.info("not set up yet: open the web interface and enter the setup code %s", code)
+
+    def handle_error(self, request, client_address):
+        """A client that hangs up is no error. The watchdog of Home Assistant does so on every check: it only looks at
+        the status and closes the connection before the answer is read."""
+        if isinstance(sys.exception(), ConnectionError):
+            log.debug("%s hung up", client_address[0])
+        else:
+            log.exception("error in a request from %s", client_address[0])
 
     def password(self):
         return self.store.get("password")

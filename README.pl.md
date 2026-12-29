@@ -99,7 +99,7 @@ z interfejsu mają pierwszeństwo przed plikiem. W wierszu poleceń `cyberhomegu
 co asystent (najpierw zatrzymaj usługę); przesyła około 175 MB do i z speed.cloudflare.com.
 
 O nowej [wersji](https://github.com/bartlomiejwulff/CyberHomeGuard/releases) informuje interfejs i e-mail i pokazuje
-polecenie, np. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` w folderze CyberHomeGuard. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
+polecenie, np. `git fetch --tags && git checkout -q v0.9.20 && sudo ./install.sh` w folderze CyberHomeGuard. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
 interfejs z wymyślonymi danymi (hasło: demo). Bez instalacji: `python3 -m cyberhomeguard demo`.
 
 **Przeprowadzka lub usunięcie.** Nowa instalacja przejmuje wszystko z innej: System > Ustawienia > Przeprowadzka albo podczas

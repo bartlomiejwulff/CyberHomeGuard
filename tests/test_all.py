@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import email
 import email.policy
@@ -1721,6 +1722,22 @@ class Setup(unittest.TestCase):
         from cyberhomeguard.web import setup_code
         return self.req("/api/setup", {"code": setup_code(self.app), "password": "ein-gutes-passwort", "language": "de"})
 
+    def test_client_that_hangs_up_leaves_no_traceback(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertLogs("web", "DEBUG") as logs:
+            s = socket.create_connection(self.srv.server_address)
+            s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+            s.recv(1)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+            s.close()
+            wait(lambda: any("hung up" in x for x in logs.output))
+            try:
+                raise ValueError("real error")
+            except ValueError:
+                self.srv.handle_error(None, ("192.0.2.1", 1))
+        self.assertEqual(err.getvalue(), "")
+        self.assertIn("real error", logs.output[-1])  # everything else still shows up
+
     def test_first_setup_with_the_code(self):
         from cyberhomeguard.web import setup_code
         self.assertEqual(self.req("/api/status"), (401, {"error": "Bitte anmelden", "configured": False}))
@@ -2068,6 +2085,16 @@ class Others(unittest.TestCase):
         app.policy.release(bid)
         self.assertEqual(srv.rules, ["||meins.de^"])
         m.stop()
+
+    def test_adguard_forwarding_does_not_flap(self):
+        app = make({"adguard": {"url": "http://127.0.0.1:1"}})
+        m, seen = app.modules[0], []
+        for share in (75, 85, 75, 85, 55, 45, 75, 85):  # some devices ask AdGuard directly, the others the box
+            m.recent.clear()
+            m.recent.extend(["192.168.178.1"] * share + ["192.168.178.60"] * (100 - share))
+            m._forwarding({"192.168.178.1"})
+            seen.append(m.forwarded)
+        self.assertEqual(seen, [False, True, True, True, True, False, False, True])
 
     def test_adguard_takes_over_the_blocks_from_the_database(self):
         old = "||a.example^$client='192.168.178.60'"
