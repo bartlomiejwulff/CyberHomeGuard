@@ -22,6 +22,7 @@ COMMANDS = {
 }
 GUIDE = {
     "threat": ["find_linux", "find_windows", "find_mac", "watch"],
+    "residential_proxy": ["find_linux", "find_windows", "find_mac"],
     "suspicious_ip": ["find_linux", "find_windows", "listen", "watch"],
     "reachable": ["listen"],
     "malware_pattern": ["find_linux", "watch"],

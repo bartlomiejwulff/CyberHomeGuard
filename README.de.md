@@ -132,6 +132,7 @@ fällt auf:
 |---|---|
 | Scan | 30 Adressen auf demselben Port oder 20 Ports auf einer Adresse in 10 Minuten, und niemand antwortet (HTTPS ausgenommen) |
 | Passwortraten von außen | 60 angenommene Verbindungen derselben Internetadresse auf denselben Port in 10 Minuten |
+| Verdacht auf Residential Proxy | Kontakt zu einem Server eines bekannten Proxy-Netzes, oder das Gerät gibt in zwei Stunden eines Tages an einen Server weiter, was es gleichzeitig aus mindestens 20 anderen Netzen holt |
 | Ungewöhnlich viele Ziele | das Dreifache des eigenen üblichen Maximums pro Stunde, mindestens 40 (vor 48 Stunden Verlauf: die feste Grenze) |
 | Ungewöhnlicher Upload | pro Stunde mehr als die Upload-Grenze und das Dreifache des Maximums der letzten zwei Wochen |
 | Upload an neues Ziel | 20 MB an einem Tag an ein Ziel, das das Gerät erst seit weniger als einer Woche kennt |
@@ -139,7 +140,7 @@ fällt auf:
 | Fester Rhythmus, Zufallsnamen, DNS-Tunnel | Kontakt wie ein Uhrwerk, viele fehlgeschlagene Abfragen, versteckte Daten in DNS-Namen |
 | Außerdem | Telnet oder Mailversand, neue Ziele, DNS-Umgehung, feste IPs ohne DNS |
 
-Scans, Passwortraten, Zufallsnamen und DNS-Tunnel gelten für jedes Gerät. Der Rest gilt für die Gerätearten, die
+Scans, Verdacht auf Residential Proxy, Passwortraten, Zufallsnamen und DNS-Tunnel gelten für jedes Gerät. Der Rest gilt für die Gerätearten, die
 unter System ausgewählt sind.
 
 **Inhalte**, nur für Fernseher, Smart Home und Kameras (auswählbar, nie für „unbekannt“; Handys und Computer brauchen die
@@ -163,7 +164,7 @@ Jeder Alarm hat eine von drei Stufen, jeweils mit einem Satz in Alltagssprache i
 
 | Stufe | Bedeutung |
 |---|---|
-| Kritisch | Wahrscheinlich ein echtes Problem. Bitte jetzt handeln. (bekannte Bedrohung, Schadmuster) |
+| Kritisch | Wahrscheinlich ein echtes Problem. Bitte jetzt handeln. (bekannte Bedrohung, Verdacht auf Residential Proxy, Schadmuster) |
 | Warnung | Ungewöhnlich, aber oft harmlos. Ein Blick lohnt sich. (Scan, Passwortraten, ungewöhnlicher Upload) |
 | Info | Kein Grund zur Sorge, nur zur Information. (neues Gerät, neues Ziel, Tracker) |
 
