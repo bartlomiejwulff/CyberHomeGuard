@@ -259,7 +259,7 @@ function behaviourCard(p) {
     h("p.small.muted", {}, !p.watched ? T("ui.behaviour_unwatched") : p.learning ? T("ui.behaviour_learning") : T("ui.behaviour_text")),
     row("ui.usual_targets", p.targets === null ? T("ui.still_learning") : nf(p.targets, 0), T("ui.alarm_from", { v: nf(p.targets_limit, 0) })),
     row("ui.usual_upload", bytes(p.upload), T("ui.alarm_from", { v: bytes(p.upload_limit) })),
-    row("ui.ports_used", p.ports.length ? p.ports.join(", ") : "–"),
+    row("ui.ports_used", p.ports.length ? h("span.wrap", {}, p.ports.join(", ")) : "–"),
     p.rhythms ? row("ui.rhythms", nf(p.rhythms, 0)) : null);
 }
 
