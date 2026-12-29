@@ -169,6 +169,106 @@ class Names(unittest.TestCase):
         self.assertFalse(names.matches("notsamsungacr.com", names.TRACKERS))
 
 
+class Categories(unittest.TestCase):
+    def setUp(self):
+        self.app = make(learn_days=1)
+
+    def add(self, mac, name=None, last=60):
+        self.app.registry.update_hosts([{"ip": f"192.168.178.{last}", "mac": mac, "name": name}])
+        return self.app.registry.lookup(f"192.168.178.{last}", T0)
+
+    def talked(self, dev, hosts, days=2):
+        from cyberhomeguard.store import local_day
+        for day in range(days):
+            for h in hosts:
+                self.app.store.x("INSERT OR IGNORE INTO target(day,device_id,host) VALUES(?,?,?)", local_day(T0) - day, dev, h)
+        self.app.registry.classify(dev, T0)
+
+    def found(self, dev):
+        d = self.app.store.one("SELECT category, category_by FROM device WHERE id=?", dev)
+        return d["category"], d["category_by"]
+
+    def test_names(self):
+        from cyberhomeguard.devices import by_name
+        for want, names_ in {
+                "tv": ("Samsung-TV", "[LG] webOS TV OLED55C1", "SamsungTV", "Fernseher Küche", "AFTMM"),
+                "camera": ("Reolink-E1", "Tapo_C200", "Türklingel", "ESP32-CAM", "Babyphone"),
+                "phone": ("Annas-iPhone", "Mamas-S21", "SM-G991B", "Galaxy-Tab-S8", "Noahs-iPhone"),
+                "iot": ("WLED-TV-Backlight", "Worx-Landroid", "SwitchBot-Hub", "Geschirrspüler Bosch", "HP-LaserJet", "echodot"),
+                "server": ("Home Assistant", "Mein-NAS", "raspberrypi"),
+                "network": ("fritz.repeater", "TP-Link-Switch", "Switch-Keller"),
+                "computer": ("Jonas-PC", "Annas-MBP", "Noah-PC", "DESKTOP-AB12CD"),
+                "unknown": ("Nintendo Switch", "PS5"),
+                None: ("PC-192-168-178-21", "Ananas", "Huey", "Jonas", "Ernest", "", None)}.items():
+            for name in names_:
+                self.assertEqual(by_name(name), want, name)
+
+    def test_vendor(self):
+        from cyberhomeguard import devices
+        self.assertEqual(self.found(self.add("ec:71:db:11:22:33")), ("camera", "vendor"))
+        self.assertEqual(self.found(self.add("24:0a:c4:11:22:33", "Laptop", 61)), ("computer", "name"))  # name first
+        self.assertIsNone(devices.vendor("02:00:00:00:01:3c"))
+        listed = set(devices._prefixes().values())
+        self.assertLessEqual({*devices._VENDORS, *devices._MOSTLY, *devices._CONSOLES}, listed)
+        nintendo = next(p for p, v in devices._prefixes().items() if v == "Nintendo" and len(p) == 6)
+        mac = ":".join(nintendo[i:i + 2] for i in (0, 2, 4)) + ":01:02:03"
+        self.assertEqual(self.found(self.add(mac, "Switch", 62)), ("unknown", None))
+        self.assertEqual(self.found(self.add("ec:71:db:11:22:34", "PC-192-168-178-63", 63)), ("camera", "vendor"))
+
+    def test_traffic(self):
+        dev = self.add("00:00:5e:00:01:01", "Wohnzimmer")
+        self.talked(dev, ["de.lgtvsdp.com", "netflix.com"], days=1)
+        self.assertEqual(self.found(dev), ("unknown", None))  # once is no proof
+        self.talked(dev, ["de.lgtvsdp.com", "netflix.com"])
+        self.assertEqual(self.found(dev), ("tv", "traffic"))
+        self.app.store.x("DELETE FROM target")  # switched off for weeks: stays what it is
+        self.app.registry.classify(dev, T0)
+        self.assertEqual(self.found(dev), ("tv", "traffic"))
+
+    def test_traffic_of_a_phone_with_apps(self):
+        """An app for the camera must not turn content analysis on for a phone."""
+        many = [f"site{i}.example{i}.com" for i in range(40)]
+        dev = self.add("00:00:5e:00:01:02", "Anna")
+        self.talked(dev, ["p2p.reolink.com", *many])
+        self.assertEqual(self.found(dev), ("unknown", None))
+        private = self.add("02:00:00:00:01:3d", "Tim", 61)
+        self.talked(private, ["p2p.reolink.com"])
+        self.assertEqual(self.found(private), ("unknown", None))
+        # first few providers, later many: the conclusion is withdrawn
+        dev = self.add("00:00:5e:00:01:03", "Eva", 62)
+        self.talked(dev, ["p2p.reolink.com"])
+        self.assertEqual(self.found(dev), ("camera", "traffic"))
+        self.talked(dev, many)
+        self.assertEqual(self.found(dev), ("unknown", None))
+
+    def test_chosen_by_hand_and_back(self):
+        from cyberhomeguard.web import Api
+        api = Api(self.app)
+        dev = self.add("ec:71:db:11:22:33")
+        api.post_device({"id": dev, "category": "server"})
+        self.app.registry.classify_all()
+        self.assertEqual(self.found(dev), ("server", None))
+        api.post_device({"id": dev, "category": "auto"})
+        self.assertEqual(self.found(dev), ("camera", "vendor"))
+        api.post_device({"id": dev, "name": "Drucker"})
+        self.assertEqual(self.found(dev), ("iot", "name"))
+        self.assertEqual(api.get_device({"id": dev})["device"]["vendor"], "Reolink")
+
+    def test_database_from_before(self):
+        import tempfile
+        from cyberhomeguard.store import Store
+        with tempfile.TemporaryDirectory() as d:
+            s = Store(d + "/x.db")
+            s.x("ALTER TABLE device DROP COLUMN category_by")
+            s.x("INSERT INTO device(key,hostname,category) VALUES('ip:1','PC-192-168-178-21','computer')")
+            s.db.close()
+            s = Store(d + "/x.db")
+            self.app.registry.store = s
+            self.app.registry.classify_all()
+            self.assertEqual(s.one("SELECT category FROM device")["category"], "unknown")
+            s.db.close()
+
+
 class Detection(unittest.TestCase):
     def setUp(self):
         self.app = make(learn_days=1)

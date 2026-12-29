@@ -102,20 +102,3 @@ PROXY_HOSTS = {
 
 # Device categories; their names are in the translations (category.<key>)
 CATEGORIES = ("tv", "iot", "camera", "computer", "phone", "server", "network", "unknown")
-
-_GUESS = [
-    ("tv", r"\btv\b|tv[-_]|[-_]tv|bravia|webos|fire-?tv|chromecast|roku|appletv|shield"),
-    ("camera", r"cam\b|camera|kamera|reolink|ipc[-_]|doorbell|klingel"),
-    ("phone", r"iphone|ipad|android|galaxy|pixel|handy|phone"),
-    ("iot", r"esp[-_0-9]|tuya|shelly|tasmota|echo|alexa|hue|wlan-?\d|sensor|plug|wled|growatt|noah|robot|vacuum"),
-    ("server", r"proxmox|\bpve|synology|nas\b|diskstation|homeassistant|server|debian|ubuntu"),
-    ("network", r"fritz|repeater|switch|access-?point|unifi|powerline"),
-    ("computer", r"desktop|laptop|notebook|macbook|imac|thinkpad|\bpc\b|-pc"),
-]
-
-
-def guess_category(name):
-    for category, pat in _GUESS:
-        if re.search(pat, name or "", re.I):
-            return category
-    return "unknown"

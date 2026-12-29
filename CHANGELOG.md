@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.15
+- Better recognition of the device category. Many more names are understood (vacuum robots, printers, heating, solar, NAS, consoles, phones by model), also with umlauts and spaces. If the name says nothing, the vendor of the MAC address counts, and after two days the services a device talks to (e.g. the update server of a TV).
+- Fixed wrong matches: "Jonas-PC" was a server because of "nas", a Nintendo Switch a network switch, "Worx-Landroid" a phone, and the placeholder names of the FRITZ!Box such as "PC-192-168-178-21" a computer.
+- In doubt a device stays "unknown", which is watched. The traffic alone never leads to a category that is watched less, and devices with a private MAC address (phones) are never classified by it.
+- The device page shows the vendor and how the category was found. "Automatic" can be chosen again after setting a category by hand; a name given in CyberHomeGuard counts too.
+- When updating: categories chosen by hand stay. All others are determined again, so devices that were "unknown" may now fall under the rules of their category, including content analysis if it is on for that category.
+
 ## 0.9.14
 - New rule "Suspected residential proxy": finds devices that route other people's traffic through your connection, such as cheap TV boxes or apps that "share" bandwidth. It reports in two cases: the device talks to a server of a known proxy network (built-in list, more with `proxies = ["example.com"]` under `[detection]`), or it passes on to one server what it fetches from many unrelated networks, at the same time and in the same amount, in two hours within a day. The second way needs no list and no learning phase, so a device that was hijacked at the factory is found too.
 - The rule applies to all devices, comes with an explanation in plain words, and proposes to disconnect the device in action mode. If you run a VPN exit or Tor node yourself, mark the alert as a false alarm.

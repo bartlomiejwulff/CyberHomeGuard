@@ -6,7 +6,8 @@ import socket
 import subprocess
 import time
 
-from .names import guess_category
+from .devices import classify
+from .store import local_day
 
 log = logging.getLogger("devices")
 
@@ -120,8 +121,31 @@ class Registry:
                         self._rename(dev, h["name"])
 
     def _rename(self, dev, hostname):
-        category = dev["category"] if dev["category_manual"] else guess_category(hostname)
-        self.store.x("UPDATE device SET hostname=?, category=? WHERE id=?", hostname, category, dev["id"])
+        self.store.x("UPDATE device SET hostname=? WHERE id=?", hostname, dev["id"])
+        self.classify(dev["id"])
+
+    def classify(self, dev_id, now=None):
+        """Sets the category from name, vendor and traffic, unless the user has chosen one."""
+        with self.lock:
+            dev = self.store.one("SELECT * FROM device WHERE id=?", dev_id)
+            if not dev or dev["category_manual"]:
+                return
+            if dev["key"] in self.nets.own_macs or dev["ip4"] in self.nets.own:
+                category, clue = "server", "own"
+            else:
+                since = local_day(now or time.time()) - 14
+                hosts = lambda: {r["host"]: r["n"] for r in self.store.q(
+                    "SELECT host, count(*) n FROM target WHERE device_id=? AND day>=? GROUP BY host", dev_id, since)}
+                category, clue = classify((dev["name"], dev["hostname"]), dev["mac"], hosts,
+                                          dev["category"] if dev["category_by"] == "traffic" else None)
+            if (category, clue) != (dev["category"], dev["category_by"]):
+                self.store.x("UPDATE device SET category=?, category_by=? WHERE id=?", category, clue, dev_id)
+                log.info("device %s: category %s -> %s (%s)", dev_id, dev["category"], category, clue)
+
+    def classify_all(self):
+        """Regularly, because traffic only shows after some days what a device is; also covers new rules after an update."""
+        for d in self.store.q("SELECT id FROM device WHERE category_manual=0"):
+            self.classify(d["id"])
 
     def lookup(self, ip, now):
         """Device id for a local IP, or None while the mapping is still unclear."""
@@ -163,10 +187,11 @@ class Registry:
             own = ip in self.nets.own or key in self.nets.own_macs
             name = "IPv6" if key.startswith("v6:") else None
             dev_id = st.x(
-                "INSERT INTO device(key,mac,ip4,hostname,name,category,first_seen,last_seen,learn_until,protected)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?)", key, key if is_mac else None, ip if "." in ip else None,
-                host, name, "server" if own else guess_category(host), old["first_seen"] if provisional else now, now,
+                "INSERT INTO device(key,mac,ip4,hostname,name,first_seen,last_seen,learn_until,protected)"
+                " VALUES(?,?,?,?,?,?,?,?,?)", key, key if is_mac else None, ip if "." in ip else None,
+                host, name, old["first_seen"] if provisional else now, now,
                 old["learn_until"] if provisional else now + self.learn_days * 86400, int(own))
+            self.classify(dev_id, now)
         else:
             dev_id = dev["id"]
         if provisional and old_id != dev_id:

@@ -18,6 +18,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .. import __version__, config, i18n, ipinfo, net, playbook
+from ..devices import vendor
 from ..names import CATEGORIES, base_domain
 from ..policy import UI, PolicyError
 from ..rules import DEFAULTS, LEVELS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR, shown
@@ -253,7 +254,7 @@ class Api:
                                                     None if z["domain"].startswith("~") else traffic_type(z))
             z["allowed"], z["block"] = allowed.get(z["domain"]), blocks.get(z["domain"])
         rows = self.store.q("SELECT hour, up, down FROM traffic WHERE device_id=? AND hour>=?", dev_id, hour0)
-        d["profile"] = self.profile(d)
+        d["profile"], d["vendor"] = self.profile(d), vendor(d["mac"])
         return {"device": d, "targets": targets, "series": self.series(rows, days, first, hour0), "block": blocks.get(None),
                 "coverage_why": self.coverage_why(), "incidents": self.incidents("a.device_id=?", 8, dev_id)}
 
@@ -484,10 +485,14 @@ class Api:
             raise ApiError("err.device_not_found", 404)
         if "name" in b:
             self.store.x("UPDATE device SET name=? WHERE id=?", str(b["name"]).strip()[:60] or None, dev["id"])
-        if "category" in b:
+        if b.get("category") == "auto":
+            self.store.x("UPDATE device SET category_manual=0 WHERE id=?", dev["id"])
+        elif "category" in b:
             if b["category"] not in CATEGORIES:
                 raise ApiError("err.unknown_category")
-            self.store.x("UPDATE device SET category=?, category_manual=1 WHERE id=?", b["category"], dev["id"])
+            self.store.x("UPDATE device SET category=?, category_manual=1, category_by=NULL WHERE id=?", b["category"], dev["id"])
+        if "name" in b or b.get("category") == "auto":
+            self.app.registry.classify(dev["id"])
         for k in ("strict", "protected", "muted"):
             if k in b:
                 self.store.x(f"UPDATE device SET {k}=? WHERE id=?", int(bool(b[k])), dev["id"])

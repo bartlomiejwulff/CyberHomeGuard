@@ -8,7 +8,7 @@ import time
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS device(
   id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, mac TEXT, ip4 TEXT, name TEXT, hostname TEXT,
-  category TEXT DEFAULT 'unknown', category_manual INTEGER DEFAULT 0,
+  category TEXT DEFAULT 'unknown', category_manual INTEGER DEFAULT 0, category_by TEXT,
   first_seen REAL, last_seen REAL, learn_until REAL,
   strict INTEGER DEFAULT 0, protected INTEGER DEFAULT 0, muted INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS addr(ip TEXT PRIMARY KEY, device_id INTEGER, last_seen REAL);
@@ -79,6 +79,8 @@ class Store:
         self.db.execute("UPDATE alert SET level='info' WHERE level='notice'")  # one level less since 0.9.3
         if "remotes" not in {r[1] for r in self.db.execute("PRAGMA table_info(traffic)")}:  # before 0.6
             self.db.execute("ALTER TABLE traffic ADD COLUMN remotes INTEGER DEFAULT 0")
+        if "category_by" not in {r[1] for r in self.db.execute("PRAGMA table_info(device)")}:  # before 0.9.15
+            self.db.execute("ALTER TABLE device ADD COLUMN category_by TEXT")
         self.x("UPDATE alert SET incident=id WHERE incident IS NULL")
 
     def q(self, sql, *a):

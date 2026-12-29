@@ -484,9 +484,11 @@ const views = {
         behaviourCard(g.profile),
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.properties"))),
           h("label.field", {}, h("span", {}, T("ui.name")), name),
-          h("label.field", {}, h("span", {}, T("ui.category")), h("select", { value: g.category, onchange: e => save({ category: e.target.value }) },
-            s.categories.map(k => h("option", { value: k, selected: k === g.category }, category(k))))),
-          h("p.small.muted.brk", {}, [g.mac && `MAC ${g.mac}`, ...g.addresses].filter(Boolean).join(", ")),
+          h("label.field", {}, h("span", {}, T("ui.category")), h("select", { value: g.category_manual ? g.category : "auto", onchange: e => save({ category: e.target.value }) },
+            h("option", { value: "auto", selected: !g.category_manual }, g.category_manual ? T("ui.category_auto") : T("ui.category_auto_is", { category: category(g.category) })),
+            s.categories.map(k => h("option", { value: k, selected: !!g.category_manual && k === g.category }, category(k))))),
+          !g.category_manual && h("p.small.muted", {}, T("clue." + (g.category_by || "nothing"))),
+          h("p.small.muted.brk", {}, [g.vendor && T("ui.vendor", { vendor: g.vendor }), g.mac && `MAC ${g.mac}`, ...g.addresses].filter(Boolean).join(", ")),
           h("p.small.muted", {}, T("ui.first_seen", { when: when(g.first_seen) }))))];
   },
 
