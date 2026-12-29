@@ -24,6 +24,7 @@ BLOCKED = {"FilteredBlackList", "FilteredSafeBrowsing", "FilteredParental", "Fil
 MARK = "! CyberHomeGuard: the following rule is managed automatically"
 OLD_MARK = "! Heimwaechter: folgende Regel wird automatisch verwaltet"
 FORWARDED_SHARE, FORWARDED_MIN = 0.8, 50  # share of the recent lookups that come from the router, and how many
+DIRECT_SHARE = 0.5  # below this the box no longer forwards; the gap keeps a share around 80 % from switching all the time
 
 SETTINGS_EVERY = 600  # seconds between two looks at how AdGuard answers blocked lookups
 
@@ -155,7 +156,7 @@ class AdGuard(Module):
         if len(self.recent) < FORWARDED_MIN:
             return
         share = sum(c in routers for c in self.recent) / len(self.recent)
-        forwarded = share >= FORWARDED_SHARE
+        forwarded = share >= (DIRECT_SHARE if self.forwarded else FORWARDED_SHARE)
         if forwarded == self.forwarded:
             return
         self.log.info("AdGuard %s", "only sees the router" if forwarded else "sees the devices again")

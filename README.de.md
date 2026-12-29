@@ -97,7 +97,7 @@ Was in der Oberfläche eingestellt wurde, gilt vor der Datei. Auf der Kommandoze
 denselben Test wie der Assistent (vorher den Dienst stoppen); er überträgt etwa 175 MB von und zu speed.cloudflare.com.
 
 Gibt es eine neue [Version](https://github.com/bartlomiejwulff/CyberHomeGuard/releases), sagen es die Oberfläche und eine
-Mail und zeigen den Befehl dafür, z. B. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` im CyberHomeGuard-Ordner. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
+Mail und zeigen den Befehl dafür, z. B. `git fetch --tags && git checkout -q v0.9.20 && sudo ./install.sh` im CyberHomeGuard-Ordner. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
 Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.
 
 **Umziehen oder entfernen.** Eine neue Installation übernimmt alles von einer anderen: System > Einstellungen > Umzug oder

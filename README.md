@@ -96,7 +96,7 @@ interface takes precedence over the file. On the command line, `cyberhomeguard t
 the assistant (stop the service first); it transfers about 175 MB to and from speed.cloudflare.com.
 
 The interface and a mail tell you when there is a new [version](https://github.com/bartlomiejwulff/CyberHomeGuard/releases)
-and show the command for it, e.g. `git fetch --tags && git checkout -q v0.9.19 && sudo ./install.sh` in the CyberHomeGuard folder. To look first: `cyberhomeguard demo --port 8091` shows the interface
+and show the command for it, e.g. `git fetch --tags && git checkout -q v0.9.20 && sudo ./install.sh` in the CyberHomeGuard folder. To look first: `cyberhomeguard demo --port 8091` shows the interface
 with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.
 
 **Moving or removing.** A new installation takes over everything from another one: System > Settings > Moving, or during the

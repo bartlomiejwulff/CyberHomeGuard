@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.20
+- Log: no more "Exception occurred during processing of request" when a client closes the connection, as the watchdog of Home Assistant does.
+- AdGuard: with some devices asking AdGuard directly and the others through the FRITZ!Box, the detection of DNS forwarding no longer switches back and forth.
+
 ## 0.9.19
 - App (add-on) for Home Assistant: installation without a command line, web interface in the sidebar, updates by Home Assistant, automatically if you switch that on. See README.
 - Moving: a new installation takes over devices, history, alerts, blocks and settings of another one (during the setup or under System > Settings > Moving). The other one then pauses.
