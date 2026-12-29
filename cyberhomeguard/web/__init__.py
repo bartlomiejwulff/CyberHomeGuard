@@ -23,14 +23,14 @@ from ..names import CATEGORIES, base_domain
 from ..policy import AUTO_DOMAIN, UI, PolicyError
 from ..rules import DEFAULTS, LEVELS, RANK, RULES, TARGET_FACTOR, TARGET_FLOOR, shown
 from ..store import day_start, local_day
-from .. import module
+from .. import module, updates
 
 log = logging.getLogger("web")
 HERE = os.path.dirname(__file__)
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/app.css": ("app.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
-       "manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+       "manifest-src 'self'; form-action 'self'; frame-ancestors {frame}; base-uri 'none'")
 SESSION = 30 * 86400
 COOKIE = "chg"
 RATINGS = ("open", "harmless", "confirmed")
@@ -143,7 +143,8 @@ class Api:
         cap = any(hasattr(m, "interface") or m.name == "interface" for m in self.app.modules)
         fault = next((m.capture_state for m in self.app.modules if isinstance(getattr(m, "capture_state", None), dict)
                       and m.capture_state["k"] == "fb.interrupted"), None)
-        return {"version": __version__, "update": self.app.updates.available(), "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
+        return {"version": __version__, "update": (new := self.app.updates.available()),
+                "update_command": updates.COMMAND.format(v=new) if new else "", "mode": p.mode, "since": e.started, "packets": e.stats["packets"],
                 "dns": e.stats["dns"], "lag": round(e.lag, 1), "last_packet": e.last_packet, "capture": cap,
                 "fault": self.text(fault) if fault else "",
                 "coverage": next((m.coverage for m in self.app.modules if getattr(m, "coverage", None) is not None), None),
@@ -402,7 +403,7 @@ class Api:
                 "note": v["note"], "rating": v["rating"], "first": first, "last": last,
                 "remotes": [self.context(x, dev.get("id")) for x in indicators],
                 "timeline": self.timeline(dev.get("id"), first, last, set(indicators)),
-                "evidence": [{"name": b["indicator"], "packets": b["packets"], "url": f"/api/evidence?d={b['device_id']}&i="
+                "evidence": [{"name": b["indicator"], "packets": b["packets"], "url": f"api/evidence?d={b['device_id']}&i="
                               + urllib.parse.quote(b["indicator"])} for b in self.store.q(
                     f"SELECT * FROM evidence WHERE device_id=? AND indicator IN ({','.join('?' * len(indicators)) or 'NULL'})",
                     dev.get("id"), *indicators)]}
@@ -620,6 +621,8 @@ class Api:
             out = []
             for f in fields:
                 path, kind = f[0], f[1]
+                if path == "general.update_check" and updates.managed():
+                    continue
                 v = config.get_path(cfg, path)
                 if path.endswith(".enabled"):
                     section = config.get_path(cfg, path.rsplit(".", 1)[0])
@@ -786,13 +789,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype if "pcap" in ctype else ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store" if ctype == "application/json" else "no-cache")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", CSP.format(frame="'self'" if self.ingress else "'none'"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+    @property
+    def ingress(self):
+        """Path under which Home Assistant shows the interface in its own page, otherwise empty."""
+        path = self.headers.get("X-Ingress-Path", "") if updates.managed() else ""
+        return path if re.fullmatch(r"/[A-Za-z0-9_/-]+", path) else ""
 
     def authed(self):
         c = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
@@ -937,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
             srv.sessions[srv.key(token)] = time.time() + SESSION
         srv.save()
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-        self.reply(200, {}, extra=[("Set-Cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+        self.reply(200, {}, extra=[("Set-Cookie", f"{COOKIE}={token}; Path={self.ingress}/; HttpOnly; SameSite=Strict; "
                                                   f"Max-Age={SESSION}{secure}")])
 
 

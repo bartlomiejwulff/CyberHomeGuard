@@ -2298,12 +2298,12 @@ class Levels(unittest.TestCase):
 
         class H(mocks.Quiet):
             def do_GET(self):
-                self.out(f'"""CyberHomeGuard"""\n__version__ = "{page["v"]}"\n', ctype="text/plain")
+                self.out(json.dumps({"tag_name": "v" + page["v"]}))
         srv = mocks.serve(H)
         sent = []
         self.app.message = lambda s, t: sent.append((de_ref(s), de_ref(t)))
         u = self.app.updates
-        u.url = f"http://127.0.0.1:{srv.server_address[1]}/cyberhomeguard/__init__.py"
+        u.url = f"http://127.0.0.1:{srv.server_address[1]}/releases/latest"
         self.assertIsNone(u.check())  # switched off
         self.app.cfg["general"]["update_check"] = True
         self.assertEqual((u.check(), u.available(), sent), (__version__, None, []))  # up to date
@@ -2313,7 +2313,14 @@ class Levels(unittest.TestCase):
         self.assertEqual(u.available(), "9.9.9")
         self.assertEqual(self.api.get_status({})["update"], "9.9.9")
         self.assertEqual([x for x, _ in sent], ["CyberHomeGuard 9.9.9 ist da"])  # once per version
-        self.assertIn("git pull && sudo ./install.sh", sent[0][1])
+        self.assertIn("git checkout -q v9.9.9 && sudo ./install.sh", sent[0][1])
+        self.assertIn("v9.9.9", self.api.get_status({})["update_command"])
+        page["v"] = "9.9.9; reboot"
+        self.assertIsNone(u.check())  # nothing foreign gets into the command
+        with mock.patch.dict(os.environ, CYBERHOMEGUARD_ADDON="1"):  # Home Assistant takes care of it
+            self.assertIsNone(u.available())
+            general = self.api.get_config({})["sections"][0]["fields"]
+            self.assertNotIn("general.update_check", [f["path"] for f in general])
         self.assertEqual(updates.number("0.9.10") > updates.number("0.9.9"), True)  # not compared as text
         self.app.cfg["general"]["update_check"] = False
         self.assertIsNone(u.available())
@@ -2395,6 +2402,35 @@ class Web(unittest.TestCase):
             self.assertEqual(rules["threat"]["title"], title)
         self.assertEqual(self.req("/api/device?id=999", lang="de")[1]["error"], "Gerät nicht gefunden.")
         self.assertEqual(self.req("/api/block", {"id": 1}, lang="en")[1]["error"], "Nothing is blocked in monitor mode.")
+
+    def test_inside_home_assistant(self):
+        """Shown in a frame under a path of its own; the header counts only in the app, not in other installations."""
+        url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        body = json.dumps({"password": "richtig-lang"}).encode()
+
+        def ask(path="/api/hassio_ingress/abc_D-1"):
+            r = urllib.request.Request(url + "/api/login", body, {"X-CyberHomeGuard": "1", "X-Ingress-Path": path})
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r) as f:
+                return f.headers["Set-Cookie"], f.headers["Content-Security-Policy"]
+        cookie, csp = ask()
+        self.assertIn("Path=/;", cookie)
+        self.assertIn("frame-ancestors 'none'", csp)
+        with mock.patch.dict(os.environ, CYBERHOMEGUARD_ADDON="1"):
+            cookie, csp = ask()
+            self.assertIn("Path=/api/hassio_ingress/abc_D-1/;", cookie)
+            self.assertIn("frame-ancestors 'self'", csp)
+            self.assertIn("Path=/;", ask("/x; Domain=evil")[0])
+        for name in ("index.html", "app.js"):  # absolute addresses would leave the path of Home Assistant
+            with open(os.path.join(os.path.dirname(config.__file__), "web", name), encoding="utf-8") as f:
+                self.assertNotRegex(f.read(), r"""(?:href=|src=|src: |fetch\()["'`]/""")
+
+    def test_version_is_the_same_everywhere(self):
+        from cyberhomeguard import __version__
+        root = os.path.dirname(os.path.dirname(config.__file__))
+        with open(os.path.join(root, "homeassistant", "cyberhomeguard", "config.yaml"), encoding="utf-8") as f:
+            self.assertIn(f'\nversion: "{__version__}"\n', f.read())
+        with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as f:
+            self.assertIn(f"\n## {__version__}\n", f.read())
 
     def test_access(self):
         self.assertEqual(self.req("/api/status")[0], 401)

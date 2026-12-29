@@ -10,4 +10,8 @@ Thanks for your interest! CyberHomeGuard is a small hobby project for home netwo
 - **Untrusted input.** Names and domains come from foreign devices: in the web interface they only go through `textContent`.
 - **Style.** Short functions, comments explain *why*. Line length up to 120.
 
+**Releases.** Change the version in `cyberhomeguard/__init__.py` and `homeassistant/cyberhomeguard/config.yaml` and add a
+section to `CHANGELOG.md`. Once that is on `main`, the workflow `release` runs the tests, builds the image for Home
+Assistant and publishes the release.
+
 Please do not open public issues for security problems, see [SECURITY.md](SECURITY.md).
