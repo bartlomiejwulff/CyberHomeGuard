@@ -24,6 +24,7 @@ button{cursor:pointer}
 :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 a{color:var(--link)}
 .muted{color:var(--ink2)} .small{font-size:.875rem} .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.num .wrap{white-space:normal} /* a list of numbers may break, a single value not */
 .brk{overflow-wrap:anywhere;min-width:0}
 
 /* Frame */
