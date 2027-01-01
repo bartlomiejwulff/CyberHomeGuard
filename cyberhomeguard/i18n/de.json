@@ -519,7 +519,7 @@
  "rule.new_device.title": "Neues Gerät",
  "rule.new_port.info": "Das Gerät nutzt einen ausgehenden TCP-Port, den es bisher nie genutzt hat.",
  "rule.new_port.title": "Neuer Port",
- "rule.new_software.info": "Das Gerät baut Verbindungen mit bisher nicht gesehener Software auf, meist nach einem Update.",
+ "rule.new_software.info": "Das Gerät baut Verbindungen mit bisher nicht gesehener Software auf, meist nach einem Update. Nicht bei Handys und Computern: Dort bringt jede App ihre eigene mit.",
  "rule.new_software.title": "Neue Software-Signatur",
  "rule.new_target.info": "Nach der Lernphase kontaktiert das Gerät einen neuen Anbieter. Nicht bei Handys, Computern und Netzwerkgeräten: Dort wäre jede neu besuchte Seite ein Alarm, und die FRITZ!Box fragt für alle Geräte.",
  "rule.new_target.title": "Neues Ziel",

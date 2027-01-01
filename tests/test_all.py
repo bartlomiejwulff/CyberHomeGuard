@@ -1149,12 +1149,26 @@ class Payload(unittest.TestCase):
 
     def test_new_software_after_learning(self):
         self.app.store.x("UPDATE device SET learn_until=?", self.ts)
-        a, b = sim.client_hello("a.example.org"), sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13\x02")
-        self.send(a, 443)
-        self.send(a, 443)
+        hello = lambda n: sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13" + bytes([n]))
+        self.send(hello(1), 443)
+        self.send(hello(2), 443)  # analysis only just began: still getting to know the device
         self.assertNotIn("new_software", self.rules())
-        self.send(b, 443)
+        self.app.store.x("UPDATE insight SET first_seen=first_seen-8*86400")
+        self.send(hello(2), 443)
+        self.assertNotIn("new_software", self.rules())
+        self.send(hello(3), 443)
         self.assertIn("new_software", self.rules())
+
+    def test_apps_on_a_phone_are_no_new_software(self):
+        # Reported: "10× Neue Software-Signatur"
+        hello = lambda n: sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13" + bytes([n]))
+        self.send(hello(1), 443)
+        self.app.store.x("UPDATE insight SET first_seen=first_seen-8*86400")
+        self.app.store.set("values", {"content_categories": ["phone", "camera", "tv", "iot"]})
+        self.app.store.x("UPDATE device SET learn_until=?, category='phone', category_manual=1", self.ts)
+        self.send(hello(2), 443)
+        self.assertNotIn("new_software", self.rules())
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM insight WHERE kind='fingerprint'")["n"], 2)
 
     def test_dns_tunnel(self):
         e = self.app.engine

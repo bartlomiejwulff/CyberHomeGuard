@@ -62,6 +62,8 @@ BLOCKED_PER_DAY, BLOCKED_DOMAINS = 30, 3  # from here on, blocked attempts by a 
 HISTORY_HOURS, TARGET_FACTOR, TARGET_FLOOR = 48, 3, 40
 # People surf with these, and the router asks for everybody in the house: a target it never used before is everyday life.
 ALWAYS_NEW = ("phone", "computer", "network")
+MANY_PROGRAMS = ("phone", "computer")  # every app brings its own way of connecting: a new one is no news either
+SOFTWARE_LEARN = 7 * 86400  # counts from the first signature: content analysis may be switched on after the learning phase
 PORTS_LEARN = 7 * 86400  # devices that already existed before ports were recorded learn their ports this long
 QUIET_PORTS = {53, 80, 443, 853}
 BROWSED = {80, 8080}  # for computers and phones, unanswered web ports are no scan  # new use of these is no news (DNS has its own rule)
@@ -265,15 +267,18 @@ class Rules:
             base = base_domain(host)
             fresh = not self.store.one("SELECT 1 FROM insight WHERE device_id=? AND host=? AND kind=? AND value=?",
                                        dev_id, base, kind, value)
+            new_core = False
             if fresh and kind == "fingerprint":
                 # Only the stable part is compared: protocol and ciphers
                 core = value.split("_")[1]
-                known = [r["value"].split("_")[1] for r in self.store.q(
-                    "SELECT DISTINCT value FROM insight WHERE device_id=? AND kind='fingerprint'", dev_id)]
-                if known and core not in known and now > d["learn_until"]:
+                seen = self.store.q("SELECT value, min(first_seen) t FROM insight WHERE device_id=? AND kind='fingerprint' "
+                                    "GROUP BY value", dev_id)
+                new_core = core not in {r["value"].split("_")[1] for r in seen}
+                if (new_core and seen and d["category"] not in MANY_PROGRAMS
+                        and now > max(d["learn_until"], min(r["t"] for r in seen) + SOFTWARE_LEARN)):
                     self._alert("new_software", d, core, msg("alert.new_software", value=value, host=host), now, rules, ev)
             n = self.store.one("SELECT count(*) n FROM insight WHERE device_id=? AND host=? AND kind=?", dev_id, base, kind)["n"]
-            if not fresh or n < 25:
+            if not fresh or n < 25 or new_core:  # a signature that is not kept would be reported as new every day
                 self.store.x("INSERT INTO insight VALUES(?,?,?,?,?,?,1) ON CONFLICT(device_id,host,kind,value) DO UPDATE "
                              "SET last_seen=excluded.last_seen, count=count+1", dev_id, base, kind, value, now, now)
             if kind == "malware":
