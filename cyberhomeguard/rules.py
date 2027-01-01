@@ -60,6 +60,8 @@ BLOCKED_PER_DAY, BLOCKED_DOMAINS = 30, 3  # from here on, blocked attempts by a 
 # Normal behaviour: a device's own usual number of addresses per hour counts once it has this many hours of history.
 # From then on an alert comes at TARGET_FACTOR times its usual maximum, but not below TARGET_FLOOR.
 HISTORY_HOURS, TARGET_FACTOR, TARGET_FLOOR = 48, 3, 40
+# People surf with these, and the router asks for everybody in the house: a target it never used before is everyday life.
+ALWAYS_NEW = ("phone", "computer", "network")
 PORTS_LEARN = 7 * 86400  # devices that already existed before ports were recorded learn their ports this long
 QUIET_PORTS = {53, 80, 443, 853}
 BROWSED = {80, 8080}  # for computers and phones, unanswered web ports are no scan  # new use of these is no news (DNS has its own rule)
@@ -351,7 +353,7 @@ class Rules:
             if e.port not in (53, 123, 853):
                 self._alert("ip_without_dns", d, base, msg("alert.ip_without_dns", target=base, port=e.port),
                             now, rules, ev)
-        elif watched:
+        elif watched and d["category"] not in ALWAYS_NEW:
             self._alert("new_target", d, base, msg("alert.new_target", target=base), now, rules, ev)
 
     def _strict(self, d, base, now, rules, ev):
@@ -389,7 +391,8 @@ class Rules:
 
     def _alert(self, rule, dev, domain, text, now, rules=None, ev=None, extra=None):
         cfg = (rules or self.settings()[0])[rule]
-        if not cfg["enabled"] or dev["muted"]:
+        if not cfg["enabled"] or dev["muted"] or self.store.one(
+                "SELECT 1 FROM mute WHERE device_id=? AND rule=?", dev["id"], rule):
             return
         ev = {"time": now, **(ev or {})}
         old = self.store.one("SELECT id, state, details FROM alert WHERE rule=? AND device_id=? AND domain IS ? AND last_ts>? "

@@ -150,7 +150,7 @@ dialog h2{font-size:1.15rem;margin-bottom:8px} dialog p{margin-bottom:14px} dial
   .mode{flex-wrap:wrap} .mode .seg{width:100%} .mode .seg button{flex:1}
   .top .seg{width:100%} .top .seg button{flex:1}
   .hide-s{display:none}
-  .rule{grid-template-columns:minmax(0,1fr) auto} .rule>div:first-child{grid-column:1/-1}
+  .rule{grid-template-columns:minmax(0,1fr) auto} .rule>.check:first-child{grid-column:1/-1}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 /* Language */
