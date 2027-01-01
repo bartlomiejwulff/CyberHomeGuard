@@ -519,7 +519,7 @@
  "rule.new_device.title": "Nowe urządzenie",
  "rule.new_port.info": "Urządzenie używa wychodzącego portu TCP, którego wcześniej nigdy nie używało.",
  "rule.new_port.title": "Nowy port",
- "rule.new_software.info": "Urządzenie nawiązuje połączenia oprogramowaniem, którego wcześniej nie widziano, zwykle po aktualizacji. Nie dotyczy telefonów i komputerów: tam każda aplikacja ma własną.",
+ "rule.new_software.info": "Urządzenie nawiązuje połączenia oprogramowaniem, którego wcześniej nie widziano, zwykle po aktualizacji. Nie dotyczy telefonów, komputerów i serwerów (NAS): tam każdy program ma własną.",
  "rule.new_software.title": "Nowa sygnatura oprogramowania",
  "rule.new_target.info": "Po fazie uczenia urządzenie kontaktuje się z nowym dostawcą. Nie dotyczy telefonów, komputerów i urządzeń sieciowych: tam alarmem byłaby każda nowo odwiedzona strona, a FRITZ!Box pyta w imieniu wszystkich urządzeń.",
  "rule.new_target.title": "Nowy cel",

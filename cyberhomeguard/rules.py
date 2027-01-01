@@ -62,7 +62,7 @@ BLOCKED_PER_DAY, BLOCKED_DOMAINS = 30, 3  # from here on, blocked attempts by a 
 HISTORY_HOURS, TARGET_FACTOR, TARGET_FLOOR = 48, 3, 40
 # People surf with these, and the router asks for everybody in the house: a target it never used before is everyday life.
 ALWAYS_NEW = ("phone", "computer", "network")
-MANY_PROGRAMS = ("phone", "computer")  # every app brings its own way of connecting: a new one is no news either
+MANY_PROGRAMS = ("phone", "computer", "server")  # every app, package or container brings its own way of connecting: a new one is no news either
 SOFTWARE_LEARN = 7 * 86400  # counts from the first signature: content analysis may be switched on after the learning phase
 PORTS_LEARN = 7 * 86400  # devices that already existed before ports were recorded learn their ports this long
 QUIET_PORTS = {53, 80, 443, 853}

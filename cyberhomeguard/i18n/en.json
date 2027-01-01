@@ -519,7 +519,7 @@
  "rule.new_device.title": "New device",
  "rule.new_port.info": "The device uses an outgoing TCP port it never used before.",
  "rule.new_port.title": "New port",
- "rule.new_software.info": "The device opens connections with software not seen before, usually after an update. Not for phones and computers: there, every app brings its own.",
+ "rule.new_software.info": "The device opens connections with software not seen before, usually after an update. Not for phones, computers and servers (NAS): there, every program brings its own.",
  "rule.new_software.title": "New software signature",
  "rule.new_target.info": "After the learning phase, the device contacts a new provider. Not for phones, computers and network devices: there, every newly visited site would be an alert, and the FRITZ!Box asks for all devices.",
  "rule.new_target.title": "New target",

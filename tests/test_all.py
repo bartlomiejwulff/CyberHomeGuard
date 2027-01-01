@@ -1159,16 +1159,17 @@ class Payload(unittest.TestCase):
         self.send(hello(3), 443)
         self.assertIn("new_software", self.rules())
 
-    def test_apps_on_a_phone_are_no_new_software(self):
-        # Reported: "10× Neue Software-Signatur"
+    def test_many_programs_are_no_new_software(self):
+        # Reported: "10× Neue Software-Signatur" for a NAS
         hello = lambda n: sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13" + bytes([n]))
         self.send(hello(1), 443)
         self.app.store.x("UPDATE insight SET first_seen=first_seen-8*86400")
-        self.app.store.set("values", {"content_categories": ["phone", "camera", "tv", "iot"]})
-        self.app.store.x("UPDATE device SET learn_until=?, category='phone', category_manual=1", self.ts)
-        self.send(hello(2), 443)
+        self.app.store.set("values", {"content_categories": ["phone", "computer", "server"]})
+        for n, category in enumerate(("phone", "computer", "server"), 2):
+            self.app.store.x("UPDATE device SET learn_until=?, category=?, category_manual=1", self.ts, category)
+            self.send(hello(n), 443)
         self.assertNotIn("new_software", self.rules())
-        self.assertEqual(self.app.store.one("SELECT count(*) n FROM insight WHERE kind='fingerprint'")["n"], 2)
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM insight WHERE kind='fingerprint'")["n"], 4)
 
     def test_dns_tunnel(self):
         e = self.app.engine
