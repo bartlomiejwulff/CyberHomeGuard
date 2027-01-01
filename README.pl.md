@@ -99,7 +99,7 @@ z interfejsu mają pierwszeństwo przed plikiem. W wierszu poleceń `cyberhomegu
 co asystent (najpierw zatrzymaj usługę); przesyła około 175 MB do i z speed.cloudflare.com.
 
 O nowej [wersji](https://github.com/bartlomiejwulff/CyberHomeGuard/releases) informuje interfejs i e-mail i pokazuje
-polecenie, np. `git fetch --tags && git checkout -q v0.9.20 && sudo ./install.sh` w folderze CyberHomeGuard. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
+polecenie, np. `git fetch --tags && git checkout -q v0.9.21 && sudo ./install.sh` w folderze CyberHomeGuard. Najpierw obejrzeć: `cyberhomeguard demo --port 8091` pokazuje
 interfejs z wymyślonymi danymi (hasło: demo). Bez instalacji: `python3 -m cyberhomeguard demo`.
 
 **Przeprowadzka lub usunięcie.** Nowa instalacja przejmuje wszystko z innej: System > Ustawienia > Przeprowadzka albo podczas
@@ -166,7 +166,8 @@ Potem wyróżnia się:
 | Ponadto | Telnet lub wysyłanie poczty, nowe cele, omijanie DNS, stałe adresy IP bez DNS |
 
 Skanowanie, podejrzenie residential proxy, zgadywanie haseł, losowe nazwy i tunele DNS dotyczą każdego urządzenia. Reszta dotyczy kategorii urządzeń
-wybranych w zakładce System.
+wybranych w zakładce System. Nowe cele nigdy nie są zgłaszane dla telefonów, komputerów i urządzeń sieciowych: tam alarmem
+byłaby każda nowo odwiedzona strona.
 
 **Treść**, tylko dla telewizorów, inteligentnego domu i kamer (do wyboru, nigdy dla „Nieznane”; telefony i komputery
 wymagają zgody osób, które z nich korzystają):
@@ -195,6 +196,8 @@ Każdy alarm ma jeden z trzech poziomów, każdy z prostym zdaniem w interfejsie
 | Info | Nie ma powodu do obaw, tylko dla informacji. (nowe urządzenie, nowy cel, tracker) |
 
 W System > Alarmy i blokady > „Powiadamiaj od” ustawiasz, od którego poziomu przychodzą e-maile i liczy licznik (domyślnie: ostrzeżenie). Wszystko poniżej jest nadal zapisywane i widoczne w Alarmy > Wszystkie.
+
+Każdy rodzaj alarmu można wyłączyć: przyciskiem „Nie zgłaszaj więcej …” przy alarmie, dla jednego urządzenia lub dla wszystkich, albo w System > Alarmy i blokady. Tam też włączysz go ponownie. Alarmy krytyczne można wyłączyć tylko w zakładce System.
 
 ## Incydenty
 

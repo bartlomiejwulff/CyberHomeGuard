@@ -365,6 +365,8 @@ class Api:
         return {"id": vid, "title": self._title(top, g), "level": top["level"], "rule": top["rule"], "device_id": top["device_id"],
                 "device": top["device"], "first": min(a["ts"] for a in g), "last": max(a["last_ts"] for a in g),
                 "alerts": len(g), "count": sum(a["count"] for a in g), "targets": targets[:6], "targets_total": len(targets),
+                "rules": [{"id": k, "title": self.t(f"rule.{k}.title")} for k in dict.fromkeys(
+                    a["rule"] for a in g if a["level"] != "critical")],  # those that can be turned off on the card
                 "text": self.text(g[0]["text"]) if len(g) == 1 else "", "open": any(a["state"] == "open" for a in g),
                 "new": any(a["state"] == "new" for a in g), "rating": top["rating"] or "open",
                 "note": self.text(top["note"]), "alert": top["id"] if len(g) == 1 else None, "state": top["state"],
@@ -484,7 +486,11 @@ class Api:
             r["auto"] = r["scope"] == "device" or k in AUTO_DOMAIN  # may block without asking?
             if r["action"] == "block" and not r["auto"]:
                 r["action"] = "ask"
-        return {"rules": rules, "values": val, "categories": list(CATEGORIES),
+        muted = self.store.q(f"SELECT m.device_id, m.rule, {NAME} device FROM mute m JOIN device d ON d.id=m.device_id "
+                             "ORDER BY device, m.rule")
+        for m in muted:
+            m["title"] = self.t(f"rule.{m['rule']}.title")
+        return {"rules": rules, "values": val, "categories": list(CATEGORIES), "muted": muted,
                 "exceptions": sorted(self.app.threats.ignore)}
 
     # ---------------------------------------------------------------- changing
@@ -591,6 +597,28 @@ class Api:
         self.store.set("values", val)
         if device_block is not None:
             self.app.policy.set_device_block(device_block)
+        return {}
+
+    def post_mute(self, b):
+        """Turns the alerts of one rule off or on again, for some devices or (without "devices") for all of them."""
+        rule, devices, on = b.get("rule"), b.get("devices"), bool(b.get("on"))
+        if rule not in RULES:
+            raise ApiError("err.unknown_rule")
+        with self.store.tx():
+            if devices is None:
+                self.post_settings({"rules": {rule: {"enabled": not on}}})
+            else:
+                devices = [int(i) for i in devices]
+                for i in devices:
+                    if not self.store.one("SELECT 1 FROM device WHERE id=?", i):
+                        raise ApiError("err.device_not_found", 404)
+                    self.store.x("INSERT OR IGNORE INTO mute VALUES(?,?)" if on else
+                                 "DELETE FROM mute WHERE device_id=? AND rule=?", i, rule)
+            if on:  # what is already listed is settled too, including open proposals
+                where = "" if devices is None else f" AND device_id IN ({','.join('?' * len(devices)) or 'NULL'})"
+                self.store.x("UPDATE alert SET state='done', note=CASE state WHEN 'open' THEN ? ELSE note END "
+                             f"WHERE rule=? AND state IN ('new','open'){where}", i18n.msg("note.rejected_by_you"), rule,
+                             *(devices or []))
         return {}
 
     def post_exception(self, b):

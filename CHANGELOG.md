@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.21
+- "New target" is no longer reported for phones, computers and network devices, even if their behaviour is watched. There, every newly visited site was an alert, and a second one for the FRITZ!Box, which asks on behalf of all devices. Known threats, uploads and all other rules stay as they are, and so does the strict list.
+- "New software signature" is no longer reported for phones, computers and servers (NAS), where every app, package or container brings its own. For other devices it now learns for seven days from the first signature on; before, switching on content analysis after the learning phase made almost every signature an alert. A signature could also be reported again every day; fixed.
+- Alerts can be turned off where they appear: "Don't report anymore ..." on the card and the incident page, for this device or for all. Turning them on again: System > Alerts and blocks.
+- System > Alerts and blocks: every kind of alert has a checkbox to turn it on and off.
+
 ## 0.9.20
 - Log: no more "Exception occurred during processing of request" when a client closes the connection, as the watchdog of Home Assistant does.
 - AdGuard: with some devices asking AdGuard directly and the others through the FRITZ!Box, the detection of DNS forwarding no longer switches back and forth.

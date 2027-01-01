@@ -97,7 +97,7 @@ Was in der Oberfläche eingestellt wurde, gilt vor der Datei. Auf der Kommandoze
 denselben Test wie der Assistent (vorher den Dienst stoppen); er überträgt etwa 175 MB von und zu speed.cloudflare.com.
 
 Gibt es eine neue [Version](https://github.com/bartlomiejwulff/CyberHomeGuard/releases), sagen es die Oberfläche und eine
-Mail und zeigen den Befehl dafür, z. B. `git fetch --tags && git checkout -q v0.9.20 && sudo ./install.sh` im CyberHomeGuard-Ordner. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
+Mail und zeigen den Befehl dafür, z. B. `git fetch --tags && git checkout -q v0.9.21 && sudo ./install.sh` im CyberHomeGuard-Ordner. Erst ansehen: `cyberhomeguard demo --port 8091` zeigt die
 Oberfläche mit erfundenen Daten (Passwort: demo). Ohne Installation: `python3 -m cyberhomeguard demo`.
 
 **Umziehen oder entfernen.** Eine neue Installation übernimmt alles von einer anderen: System > Einstellungen > Umzug oder
@@ -165,7 +165,8 @@ fällt auf:
 | Außerdem | Telnet oder Mailversand, neue Ziele, DNS-Umgehung, feste IPs ohne DNS |
 
 Scans, Verdacht auf Residential Proxy, Passwortraten, Zufallsnamen und DNS-Tunnel gelten für jedes Gerät. Der Rest gilt für die Gerätearten, die
-unter System ausgewählt sind.
+unter System ausgewählt sind. Neue Ziele werden bei Handys, Computern und Netzwerkgeräten nie gemeldet: Dort wäre jede neu
+besuchte Seite ein Alarm.
 
 **Inhalte**, nur für Fernseher, Smart Home und Kameras (auswählbar, nie für „unbekannt“; Handys und Computer brauchen die
 Zustimmung der Menschen, die sie nutzen):
@@ -193,6 +194,8 @@ Jeder Alarm hat eine von drei Stufen, jeweils mit einem Satz in Alltagssprache i
 | Info | Kein Grund zur Sorge, nur zur Information. (neues Gerät, neues Ziel, Tracker) |
 
 Unter System > Alarme und Sperren > „Benachrichtigen ab“ stellst du ein, ab welcher Stufe Mails kommen und der Zähler zählt (Standard: Warnung). Alles darunter wird trotzdem aufgezeichnet und steht unter Alarme > Alle.
+
+Jede Alarmart lässt sich abschalten: mit „Nicht mehr melden …“ direkt am Alarm, für ein Gerät oder für alle, oder unter System > Alarme und Sperren. Dort schaltest du sie auch wieder ein. Kritische Alarme lassen sich nur unter System abschalten.
 
 ## Vorfälle
 

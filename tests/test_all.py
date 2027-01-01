@@ -302,6 +302,19 @@ class Detection(unittest.TestCase):
         self.step(T0 + 2 * 86400 + 120, "neu.example.org", 1, 1)
         self.assertEqual(len(self.alerts()), 1)
 
+    def test_new_targets_are_no_news_where_people_surf(self):
+        # Reported: every visited site gave an alert for the iPhone and another one for the FRITZ!Box, which asks for it
+        self.app.store.set("values", {"categories": ["phone", "computer", "network", "tv"]})
+        self.step(T0, "netflix.com", 1, 1)
+        for i, category in enumerate(("phone", "computer", "network", "tv")):
+            self.app.store.x("UPDATE device SET category=?, category_manual=1", category)
+            self.step(T0 + 2 * 86400 + i * 60, f"site{i}.example{i}.org", 1, 1)
+        self.assertEqual(self.alerts(), [("new_target", "example3.org")])
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM baseline")["n"], 5)  # still remembered
+        self.app.store.x("UPDATE device SET category='phone', strict=1")
+        self.step(T0 + 3 * 86400, "strict.example9.org", 1, 1)
+        self.assertEqual(self.alerts()[1:], [("strict_list", "example9.org")])
+
     def test_tracker_dns_bypass_upload_ip(self):
         self.step(T0, "netflix.com", 1, 1)
         late = T0 + 3 * 86400
@@ -1136,12 +1149,27 @@ class Payload(unittest.TestCase):
 
     def test_new_software_after_learning(self):
         self.app.store.x("UPDATE device SET learn_until=?", self.ts)
-        a, b = sim.client_hello("a.example.org"), sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13\x02")
-        self.send(a, 443)
-        self.send(a, 443)
+        hello = lambda n: sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13" + bytes([n]))
+        self.send(hello(1), 443)
+        self.send(hello(2), 443)  # analysis only just began: still getting to know the device
         self.assertNotIn("new_software", self.rules())
-        self.send(b, 443)
+        self.app.store.x("UPDATE insight SET first_seen=first_seen-8*86400")
+        self.send(hello(2), 443)
+        self.assertNotIn("new_software", self.rules())
+        self.send(hello(3), 443)
         self.assertIn("new_software", self.rules())
+
+    def test_many_programs_are_no_new_software(self):
+        # Reported: "10× Neue Software-Signatur" for a NAS
+        hello = lambda n: sim.client_hello("a.example.org").replace(b"\x00\x02\x13\x01", b"\x00\x02\x13" + bytes([n]))
+        self.send(hello(1), 443)
+        self.app.store.x("UPDATE insight SET first_seen=first_seen-8*86400")
+        self.app.store.set("values", {"content_categories": ["phone", "computer", "server"]})
+        for n, category in enumerate(("phone", "computer", "server"), 2):
+            self.app.store.x("UPDATE device SET learn_until=?, category=?, category_manual=1", self.ts, category)
+            self.send(hello(n), 443)
+        self.assertNotIn("new_software", self.rules())
+        self.assertEqual(self.app.store.one("SELECT count(*) n FROM insight WHERE kind='fingerprint'")["n"], 4)
 
     def test_dns_tunnel(self):
         e = self.app.engine
@@ -2299,6 +2327,40 @@ class Levels(unittest.TestCase):
         w.talk(T0, 61, "apple.com", 0, 0)
         self.app.engine.flush(T0 + 10)
         return {d["hostname"]: d for d in self.app.store.q("SELECT * FROM device")}
+
+    def test_turn_alerts_off_and_on(self):
+        from cyberhomeguard.i18n import msg
+        from cyberhomeguard.web import ApiError
+        devs, now, st = self.two_devices(), time.time(), self.app.store
+        tv, phone = devs["Samsung"], devs["iPhone"]
+        st.x("DELETE FROM alert")
+        raised = lambda rule, d, n: self.app.rules._alert(rule, d, f"{n}.example", msg("alert.new_target", target="x"), now)
+        states = lambda: [(a["device_id"], a["rule"], a["state"]) for a in st.q("SELECT * FROM alert ORDER BY id")]
+        raised("new_target", tv, 1)
+        raised("new_target", phone, 1)
+        raised("tracker", phone, 1)
+        st.x("UPDATE alert SET state='open' WHERE rule='tracker'")
+        card = next(v for v in self.api.get_alerts({"filter": "all"})["incidents"] if v["device_id"] == phone["id"]
+                    or len(v["devices"]) > 1)
+        self.assertIn("new_target", [r["id"] for r in card["rules"]])
+        self.api.post_mute({"rule": "new_target", "devices": [phone["id"]], "on": True})
+        raised("new_target", phone, 2)
+        raised("new_target", tv, 2)
+        self.assertEqual(states(), [(tv["id"], "new_target", "new"), (phone["id"], "new_target", "done"),
+                                    (phone["id"], "tracker", "open"), (tv["id"], "new_target", "new")])
+        self.assertEqual([(m["rule"], m["device"]) for m in self.api.get_settings({})["muted"]], [("new_target", "iPhone")])
+        self.api.post_mute({"rule": "new_target", "devices": [phone["id"]], "on": False})
+        raised("new_target", phone, 3)
+        self.assertEqual(len(states()), 5)
+        self.api.post_mute({"rule": "tracker", "on": True})  # everywhere; the open proposal is answered too
+        raised("tracker", tv, 4)
+        self.assertEqual([s for s in states() if s[1] == "tracker"], [(phone["id"], "tracker", "done")])
+        self.assertFalse(self.api.get_settings({})["rules"]["tracker"]["enabled"])
+        for bad in ({"rule": "x", "on": True}, {"rule": "tracker", "devices": [999], "on": True}):
+            self.assertRaises(ApiError, self.api.post_mute, bad)
+        self.api.post_mute({"rule": "scan", "devices": [phone["id"]], "on": True})
+        st.merge_device(phone["id"], tv["id"])
+        self.assertEqual(st.q("SELECT * FROM mute"), [{"device_id": tv["id"], "rule": "scan"}])
 
     def test_same_finding_on_several_devices_is_one_card(self):
         # Reported: "DNS-Umgehung" for Samsung and for the iPhone, both dns.google, as two cards

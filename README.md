@@ -96,7 +96,7 @@ interface takes precedence over the file. On the command line, `cyberhomeguard t
 the assistant (stop the service first); it transfers about 175 MB to and from speed.cloudflare.com.
 
 The interface and a mail tell you when there is a new [version](https://github.com/bartlomiejwulff/CyberHomeGuard/releases)
-and show the command for it, e.g. `git fetch --tags && git checkout -q v0.9.20 && sudo ./install.sh` in the CyberHomeGuard folder. To look first: `cyberhomeguard demo --port 8091` shows the interface
+and show the command for it, e.g. `git fetch --tags && git checkout -q v0.9.21 && sudo ./install.sh` in the CyberHomeGuard folder. To look first: `cyberhomeguard demo --port 8091` shows the interface
 with made-up data (password: demo). Without installing: `python3 -m cyberhomeguard demo`.
 
 **Moving or removing.** A new installation takes over everything from another one: System > Settings > Moving, or during the
@@ -161,7 +161,8 @@ that, these stand out:
 | Also | Telnet or mail sending, new targets, DNS bypass, fixed IPs without DNS |
 
 Scans, suspected residential proxies, password guessing, random names and DNS tunnels count for every device. The rest applies to the device
-categories chosen under System.
+categories chosen under System. New targets are never reported for phones, computers and network devices: there, every newly
+visited site would be an alert.
 
 **Content**, only for TVs, smart home and cameras (selectable, never for “unknown”; phones and computers need the
 consent of the people using them):
@@ -188,6 +189,8 @@ Every alert has one of three levels, each with a plain sentence in the interface
 | Info | No reason to worry, just for your information. (new device, new target, tracker) |
 
 System > Alerts and blocks > “Notify me from” decides from which level on you get mails and the counter counts (default: warning). Everything below is still recorded and appears under Alerts > All.
+
+Every kind of alert can be turned off: with “Don't report anymore …” right on the alert, for one device or for all, or under System > Alerts and blocks. That is also where you turn it on again. Critical alerts can only be turned off under System.
 
 ## Incidents
 

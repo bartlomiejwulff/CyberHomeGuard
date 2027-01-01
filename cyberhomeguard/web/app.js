@@ -133,6 +133,19 @@ async function blockDialog(dev, name, domain, alertId) {
   if (alertId) await act("alert", { id: alertId, action: "block", minutes }, T("ui.blocked"));
   else await act("block", { id: dev, domain, minutes }, T("ui.blocked"));
 }
+/* Turns one kind of alert off, for the devices of the card or everywhere. */
+async function muteDialog(rules, devices) {
+  const names = devices.map(d => d.name || T("ui.deleted_device")).join(", ");
+  const rule = h("select", {}, rules.map(r => h("option", { value: r.id }, r.title)));
+  const only = h("option", { value: "device" }, T("ui.mute_only", { name: names }));
+  const scope = h("select", {}, only, h("option", { value: "all" }, T("ui.mute_everywhere")));
+  const fit = () => { only.disabled = rule.value === "new_device"; if (only.disabled) scope.value = "all"; };  // a device is new only once
+  rule.onchange = fit;
+  fit();
+  const yes = await ask({ title: T("ui.mute_q"), text: T("ui.mute_text"), ok: T("ui.dont_report"), body: [
+    h("label.field", {}, h("span", {}, T("ui.mute_what")), rule), h("label.field", {}, h("span", {}, T("ui.mute_where")), scope)] });
+  if (yes) await act("mute", { rule: rule.value, on: true, ...(scope.value === "all" ? {} : { devices: devices.map(d => d.id) }) }, T("ui.no_longer_reported"));
+}
 async function setMode(m) {
   if (m === S.status.mode) return;
   const go = m === "action"
@@ -251,6 +264,7 @@ function incidentItem(v, withDevice = true) {
       quick && h("button.btn.stop", { onclick: () => blockDialog(v.device_id, v.device, v.scope_domain ? v.domain : null, v.alert) }, T("ui.block_dots")),
       quick && h("button.btn", { onclick: () => act("alert", { id: v.alert, action: "reject" }, T("ui.not_blocked")) }, T("ui.dont_block")),
       v.new && h("button.btn", { onclick: seen }, T("ui.seen")),
+      (v.new || v.open) && v.rules.length > 0 && h("button.btn", { onclick: () => muteDialog(v.rules, v.devices) }, T("ui.mute_dots")),
       v.rating !== "open" && h("span.tag", {}, RATE()[v.rating])));
 }
 
@@ -558,6 +572,7 @@ const views = {
         h("div.scroll", {}, h("table.ev", {}, h("thead", {}, h("tr", {}, h("th", {}, T("ui.time")), h("th", {}, T("ui.direction")), h("th", {}, T("ui.remote")), h("th", {}, "Port"), h("th.r.hide-s", {}, T("ui.volume")))),
           h("tbody", {}, evs.slice().reverse().map(e => h("tr", {}, evLine(e)))))))) : null];
     };
+    const rules = [...new Map(d.alerts.filter(a => a.level !== "critical").map(a => [a.rule, { id: a.rule, title: a.title }])).values()];
     // what waits for a decision first, then by severity
     const alerts = d.alerts.slice().sort((a, b) => (b.state === "open") - (a.state === "open") || order.indexOf(a.level) - order.indexOf(b.level));
     return [h("button.linkbtn", { onclick: () => go("alerts") }, T("ui.all_alerts")),
@@ -569,7 +584,8 @@ const views = {
       h("div.stack", {}, h("section.card", {}, h("header", {}, h("h2", {}, T("ui.rating"))),
         h("div.acts", {}, h("div.seg", { role: "group", "aria-label": T("ui.rating") }, Object.entries(RATE()).map(([k, t]) =>
           h("button", { "aria-pressed": String(d.rating === k), onclick: () => act("incident", { id: d.id, rating: k }, T("ui.saved")) }, t))),
-          d.alerts.length > 1 && d.alerts.some(a => a.state === "new") && h("button.btn", { onclick: () => act("incident", { id: d.id, action: "seen" }, T("ui.marked_seen")) }, T("ui.mark_all_seen"))),
+          d.alerts.length > 1 && d.alerts.some(a => a.state === "new") && h("button.btn", { onclick: () => act("incident", { id: d.id, action: "seen" }, T("ui.marked_seen")) }, T("ui.mark_all_seen")),
+          g.id && rules.length > 0 && h("button.btn", { onclick: () => muteDialog(rules, [{ id: g.id, name: g.display }]) }, T("ui.mute_dots"))),
         h("details", { open: d.note ? true : null }, h("summary", {}, T("ui.note")), note,
           h("div.acts", {}, h("button.btn", { onclick: () => act("incident", { id: d.id, note: note.value }, T("ui.note_saved")) }, T("ui.save_note")))))),
 
@@ -690,11 +706,17 @@ const views = {
           h("details.cfg", {}, h("summary", {}, T("ui.rules_detail")), h("p.small.muted", {}, T("ui.rules_mail_note")), s.mode === "monitor"
           ? h("p.small.muted", {}, T("ui.rules_monitor")) : null,
           h("ul.rows", {}, Object.entries(d.rules).map(([k, r]) => h("li.rule", {},
-            h("div", {}, levelChip(r.level), " ", h("label.lvl.lvl-" + r.level, {}, r.title), h("div.small.muted", {}, r.info)),
-            h("select", { "aria-label": T("ui.reaction", { title: r.title }), onchange: e => save({ rules: { [k]: e.target.value === "off" ? { enabled: false } : { enabled: true, action: e.target.value } } }) },
-              [["off", T("ui.off")], ["report", T("ui.report_only")], ["ask", T("ui.propose_block")], r.auto && ["block", T("ui.block_auto")]].filter(Boolean).map(([v, t]) =>
-                h("option", { value: v, selected: v === (r.enabled ? r.action : "off") }, t))),
+            h("label.check", {}, h("input", { type: "checkbox", checked: r.enabled, onchange: e => {
+              e.target.closest("li").querySelector("select").disabled = !e.target.checked;
+              save({ rules: { [k]: { enabled: e.target.checked } } }); } }),
+              h("span", {}, levelChip(r.level), " ", h("span.lvl.lvl-" + r.level, {}, r.title), h("br"), h("span.small.muted", {}, r.info))),
+            h("select", { "aria-label": T("ui.reaction", { title: r.title }), disabled: !r.enabled, onchange: e => save({ rules: { [k]: { action: e.target.value } } }) },
+              [["report", T("ui.report_only")], ["ask", T("ui.propose_block")], r.auto && ["block", T("ui.block_auto")]].filter(Boolean).map(([v, t]) =>
+                h("option", { value: v, selected: v === r.action }, t))),
             h("label.check", {}, h("input", { type: "checkbox", checked: r.mail, onchange: e => save({ rules: { [k]: { mail: e.target.checked } } }) }), T("ui.mail"))))))),
+        d.muted.length ? h("section.card", {}, h("header", {}, h("h2", {}, T("ui.muted_alerts"))), h("ul.rows", {}, d.muted.map(m =>
+          h("li.bar", {}, h("span.brk", {}, m.title, " · ", m.device), h("button.linkbtn", { onclick: () =>
+            act("mute", { rule: m.rule, devices: [m.device_id], on: false }, T("ui.reported_again")) }, T("ui.report_again")))))) : null,
         h("section.card", {}, h("header", {}, h("h2", {}, T("ui.blocks"))),
           h("label.check", {}, h("input", { type: "checkbox", checked: !!d.values.device_block, onchange: async e => { const box = e.target;
             if (box.checked && !await ask({ title: T("ui.device_block_q"), text: T("ui.device_block_text"), ok: T("ui.turn_on") })) { box.checked = false; return; }

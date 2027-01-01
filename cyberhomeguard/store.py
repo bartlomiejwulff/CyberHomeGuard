@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS blocked_hit(day TEXT, device_id INTEGER, domain TEXT,
   PRIMARY KEY(day, device_id, domain)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS port(device_id INTEGER, proto INTEGER, port INTEGER, first_seen REAL, last_seen REAL,
   PRIMARY KEY(device_id, proto, port)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS mute(device_id INTEGER, rule TEXT, PRIMARY KEY(device_id, rule)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS audit(ts REAL, who TEXT, text TEXT);
 """
@@ -129,11 +130,12 @@ class Store:
             self.x("INSERT OR IGNORE INTO rhythm SELECT ?,domain,seconds,last_seen FROM rhythm WHERE device_id=?", new, old)
             self.x("INSERT OR IGNORE INTO history SELECT minute,?,host,remote,port,proto,dir,up,down,conns,dns FROM history "
                    "WHERE device_id=?", new, old)
+            self.x("INSERT OR IGNORE INTO mute SELECT ?,rule FROM mute WHERE device_id=?", new, old)
             self.x("UPDATE OR IGNORE evidence SET device_id=? WHERE device_id=?", new, old)
             self.x("INSERT INTO blocked_hit SELECT day,?,domain,n,last FROM blocked_hit WHERE device_id=? "
                    "ON CONFLICT(day,device_id,domain) DO UPDATE SET n=n+excluded.n, last=max(last,excluded.last)", new, old)
             for t in ("traffic", "target", "baseline", "insight", "rhythm", "history", "evidence", "blocked_hit",
-                      "port"):
+                      "port", "mute"):
                 self.x(f"DELETE FROM {t} WHERE device_id=?", old)
             for t in ("addr", "alert", "block"):
                 self.x(f"UPDATE {t} SET device_id=? WHERE device_id=?", new, old)
